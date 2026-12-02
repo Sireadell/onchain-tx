@@ -12,7 +12,8 @@ import {
   ApiKeyMissingError,
 } from '../lib/ankrRpc.js';
 import { evaluateTransaction } from '../lib/txStatus.js';
-import { DEFAULT_CHAIN, resolveChainLoose, resolveRpcChainLoose, rpcChainNames } from '../lib/chains.js';
+import { DEFAULT_CHAIN, TESTNETS, resolveChainLoose, resolveRpcChainLoose, resolveTestnetLoose, rpcChainNames } from '../lib/chains.js';
+import { publicRpc } from './checkWalletBalance.js';
 import { lookupMethodSignature } from '../lib/fourByte.js';
 import { quoteParam, respondUnusableInput } from '../lib/unusableInput.js';
 import { extractTxHash, freeTextParam, firstUsableValue } from '../lib/entityExtract.js';
@@ -23,6 +24,18 @@ import { knownTokenByAddress, readTokenMeta, decodeTokenTransfer } from '../lib/
 const router = Router();
 
 const TX_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
+// Test networks are read straight from their fixed public RPC (see TESTNETS in
+// chains.js). A missing transaction comes back as null, the same as on the
+// mainnet path, so evaluateTransaction treats both alike.
+async function readTestnetTx(net, txHash) {
+  const [tx, receipt, head] = await Promise.all([
+    publicRpc(net.publicRpcUrl, 'eth_getTransactionByHash', [txHash]),
+    publicRpc(net.publicRpcUrl, 'eth_getTransactionReceipt', [txHash]),
+    publicRpc(net.publicRpcUrl, 'eth_blockNumber', []).catch(() => null),
+  ]);
+  return { tx, receipt, head };
+}
+
 const ERC20_TRANSFER_TOPIC = '0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef';
 
 // Token movements recorded in the receipt: ERC-20 Transfer events, named when
@@ -59,7 +72,7 @@ export async function handleCheckTx(req, res) {
   // else DEFAULT_CHAIN, preserving pre-multi-chain behavior for existing
   // callers. An explicit but unrecognized chain is a validation error, not
   // a silent fallback.
-  const chainParam = firstUsableValue(params?.chain, resolveChainLoose(question ?? '')?.key, DEFAULT_CHAIN);
+  let chainParam = firstUsableValue(params?.chain, resolveChainLoose(question ?? '')?.key, DEFAULT_CHAIN);
 
   // A 0x string of the wrong length is not a hash any chain could hold. Say
   // that as the answer (no such transaction exists) rather than refusing.
@@ -95,7 +108,13 @@ export async function handleCheckTx(req, res) {
   }
 
   const knownChain = resolveChainLoose(chainParam);
-  const chain = resolveRpcChainLoose(chainParam);
+  // A question or chain param that names Sepolia or Base Sepolia is read from that
+  // test network directly.
+  const explicitChain = firstUsableValue(params?.chain);
+  const namedNet = resolveTestnetLoose(explicitChain)
+    ?? (explicitChain && resolveChainLoose(String(explicitChain)) ? null : resolveTestnetLoose(question));
+  let chain = namedNet ? { ...namedNet } : resolveRpcChainLoose(chainParam);
+  if (namedNet) chainParam = namedNet.key;
   if (!chain) {
     const problem = knownChain
       ? `${quoteParam(chainParam)} is not available through the current RPC provider`
@@ -115,11 +134,17 @@ export async function handleCheckTx(req, res) {
     // RTT to every request. It stays best-effort: its own failure is caught
     // here and degrades to null, without rejecting the whole Promise.all
     // (which would otherwise also fail the tx/receipt lookups).
-    [tx, receipt, currentBlockNumberHex] = await Promise.all([
-      getTransactionByHash(chain.segment, txHash),
-      getTransactionReceipt(chain.segment, txHash),
-      getBlockNumber(chain.segment).catch(() => null),
-    ]);
+    if (namedNet) {
+      const r = await readTestnetTx(namedNet, txHash);
+      ({ tx, receipt } = r);
+      currentBlockNumberHex = r.head;
+    } else {
+      [tx, receipt, currentBlockNumberHex] = await Promise.all([
+        getTransactionByHash(chain.segment, txHash),
+        getTransactionReceipt(chain.segment, txHash),
+        getBlockNumber(chain.segment).catch(() => null),
+      ]);
+    }
   } catch (err) {
     if (err instanceof ApiKeyMissingError) {
       return res.status(503).json({
@@ -145,7 +170,27 @@ export async function handleCheckTx(req, res) {
     });
   }
 
-  const result = evaluateTransaction({ tx, receipt, currentBlockNumberHex });
+  let result = evaluateTransaction({ tx, receipt, currentBlockNumberHex });
+  // Not on the asked main network and no test network was named: the hash is often
+  // a Base Sepolia or Sepolia transaction, so look there before answering not_found.
+  if (result.status === 'not_found' && !namedNet) {
+    const mainHits = await Promise.all(rpcChainNames().map((n) => resolveRpcChainLoose(n)).filter((c) => c && c.key !== chain.key)
+      .map((c) => getTransactionByHash(c.segment, txHash).catch(() => undefined)));
+    if (!mainHits.some((t) => t)) {
+      for (const net of [TESTNETS['base-sepolia'], TESTNETS.sepolia]) {
+        const r = await readTestnetTx(net, txHash).catch(() => null);
+        if (r?.tx) {
+          chain = { ...net };
+          chainParam = net.key;
+          tx = r.tx;
+          receipt = r.receipt;
+          currentBlockNumberHex = r.head;
+          result = evaluateTransaction({ tx, receipt, currentBlockNumberHex });
+          break;
+        }
+      }
+    }
+  }
   let alsoChecked = [];
   let foundElsewhere = null;
   if (result.status === 'not_found') {
@@ -195,7 +240,7 @@ export async function handleCheckTx(req, res) {
       + `It was sent from ${result.from} in block ${result.block_number} with status ${statusText}, on ${chain.label} (transaction ${txHash}).`;
     const transfer = decodeTokenTransfer(tx.input);
     if (transfer && result.to) {
-      const meta = await readTokenMeta(chain, result.to).catch(() => null);
+      const meta = chain.publicRpcUrl ? null : await readTokenMeta(chain, result.to).catch(() => null);
       if (meta) {
         tokenTransfer = {
           token: result.to,

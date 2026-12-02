@@ -148,7 +148,7 @@ const EXPLORERS = {
 };
 
 // One JSON-RPC call against a free public endpoint (test networks only).
-async function publicRpc(url, method, params) {
+export async function publicRpc(url, method, params) {
   const r = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
