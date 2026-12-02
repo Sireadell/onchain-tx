@@ -11,7 +11,7 @@ const CHAIN_WORDS = {
   optimism: 'optimism', polygon: 'polygon', solana: 'solana', bsc: 'bsc', bnb: 'bsc', avalanche: 'avalanche',
 };
 const CHAIN_ID_WORDS = { eth: 'ethereum', ethereum: 'ethereum', base: 'base', arb: 'arbitrum', arbitrum: 'arbitrum', op: 'optimism', optimism: 'optimism', polygon: 'polygon', sol: 'solana', bsc: 'bsc', avax: 'avalanche' };
-const DEX_WORDS = ['uniswap', 'sushiswap', 'sushi', 'curve', 'balancer', 'aerodrome', 'velodrome', 'pancakeswap', 'raydium', 'orca', 'camelot', 'trader joe', 'maverick', 'kyber'];
+const DEX_WORDS = ['uniswap', 'sushiswap', 'sushi', 'curve', 'balancer', 'aerodrome', 'velodrome', 'pancakeswap', 'raydium', 'orca', 'camelot', 'trader joe', 'maverick', 'kyber', 'meteora', 'byreal', 'bisonfi', 'scorch', 'manifest', 'lifinity', 'phoenix', 'pumpswap', 'saber', 'fluxbeam', 'openbook', 'humidifi', 'solfi', 'tessera', 'goosefx'];
 const SKIP = new Set(['verify', 'total', 'liquidity', 'depth', 'pool', 'pair', 'what', 'the', 'for', 'and', 'on', 'in', 'of', 'a', 'v2', 'v3', 'dex', 'volume', 'how', 'much', 'push', 'through', 'get', 'do', 'i', 'is', 'slippage', 'that', 'at', 'block', 'if']);
 
 const same = (a, b) => {
@@ -74,7 +74,7 @@ export async function liquidityFor(text) {
   if (ask.dex) {
     const key = ask.dex.replace(/\s+/g, '');
     const onDex = list.filter((p) => String(p.dexId).toLowerCase().includes(key));
-    if (onDex.length) list = onDex; else if (list.length) notes.push(`DexScreener lists no ${ask.dex} pool for this pair, so pools on other venues are shown`);
+    if (onDex.length) list = onDex; else list = [];
   }
   if (ask.version) {
     const v = list.filter((p) => (p.labels ?? []).some((l) => String(l).toLowerCase() === `v${ask.version}`));
