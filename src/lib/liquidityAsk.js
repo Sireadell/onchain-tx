@@ -51,6 +51,14 @@ async function search(q) {
   return (await res.json()).pairs ?? [];
 }
 
+// A pool that shows a huge balance but almost no trading is usually a look-alike token pool with an inflated listing.
+// Its figure must not be passed on as real depth.
+export const isInflatedPool = (p) => {
+  const liq = p?.liquidity?.usd ?? 0;
+  const vol = p?.volume?.h24 ?? 0;
+  return liq > 5e6 && vol / liq < 1e-5;
+};
+
 const money = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
 
 export async function liquidityFor(text) {

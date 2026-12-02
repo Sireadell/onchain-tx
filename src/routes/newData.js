@@ -5,7 +5,7 @@
 
 import { Router } from 'express';
 import { createHash } from 'node:crypto';
-import { liquidityFor } from '../lib/liquidityAsk.js';
+import { liquidityFor, isInflatedPool } from '../lib/liquidityAsk.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { searchWeb, hasWebSearchProvider } from '../lib/webSearch.js';
@@ -262,9 +262,11 @@ export const liquidityRouter = both(Router(), async (req, res) => {
   const q = addr || String(raw).replace(/[^A-Za-z0-9/ ]/g, ' ').trim().split(/\s+/).slice(0, 3).join(' ');
   try {
     const j = await getJson(`https://api.dexscreener.com/latest/dex/search?q=${encodeURIComponent(q)}`);
-    const withLiq = (j.pairs || []).filter((x) => x.liquidity?.usd);
+    const withLiqAll = (j.pairs || []).filter((x) => x.liquidity?.usd);
     // A pool address names one pool: answer for that pool only, never a total over other pools.
     const poolAddr = String(raw).match(/\b[1-9A-HJ-NP-Za-km-z]{32,44}\b|0x[a-fA-F0-9]{40}/)?.[0]?.toLowerCase();
+    const sound = withLiqAll.filter((x) => !isInflatedPool(x));
+    const withLiq = poolAddr || !sound.length ? withLiqAll : sound;
     const exact = poolAddr ? withLiq.filter((x) => String(x.pairAddress).toLowerCase() === poolAddr) : [];
     const list = (exact.length ? exact : withLiq).sort((a, b) => b.liquidity.usd - a.liquidity.usd).slice(0, 3);
     if (!list.length) return respondUnusableInput(res, `No DEX pool with liquidity was found for ${quoteParam(raw)}.`);
