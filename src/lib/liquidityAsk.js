@@ -56,7 +56,7 @@ async function search(q) {
 export const isInflatedPool = (p) => {
   const liq = p?.liquidity?.usd ?? 0;
   const vol = p?.volume?.h24 ?? 0;
-  return liq > 5e6 && vol / liq < 1e-5;
+  return liq > 5e6 && vol / liq < 1e-3;
 };
 
 const money = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
@@ -93,6 +93,13 @@ export async function liquidityFor(text) {
     const f = list.filter((p) => (p.labels ?? []).some((l) => String(l).includes(tier)));
     if (f.length) list = f;
   }
+  const sound = list.filter((p) => !isInflatedPool(p));
+  if (list.length && !sound.length) {
+    const what = ask.b ? `${ask.a}/${ask.b}` : ask.a;
+    const why = `Every DexScreener pool listed for ${what}${ask.dex ? ` at ${ask.dex}` : ''} shows a huge balance with almost no trading, which points to look-alike tokens with inflated listings, so no liquidity depth is stated. Send the pool contract address and the figures are read directly.`;
+    return { found: false, answer: why, reason: why };
+  }
+  list = sound;
   list.sort((x, y) => y.liquidity.usd - x.liquidity.usd);
   if (!list.length) {
     const what = ask.b ? `${ask.a}/${ask.b}` : ask.a;

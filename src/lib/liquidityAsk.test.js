@@ -20,6 +20,7 @@ test('pool ids and swap questions are read', () => {
 test('a huge pool with almost no trading is flagged as inflated', () => {
   assert.equal(isInflatedPool({ liquidity: { usd: 2314312038 }, volume: { h24: 55 } }), true);
   assert.equal(isInflatedPool({ liquidity: { usd: 999252 }, volume: { h24: 922389 } }), false);
+  assert.equal(isInflatedPool({ liquidity: { usd: 2191049995 }, volume: { h24: 189845 } }), true);
   assert.equal(isInflatedPool({ liquidity: { usd: 80e6 }, volume: { h24: 40e6 } }), false);
   assert.equal(isInflatedPool({ liquidity: { usd: 20000 }, volume: { h24: 0 } }), false);
 });
