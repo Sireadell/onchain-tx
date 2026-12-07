@@ -1,9 +1,7 @@
 name: Keep miner warm
 
-# Render free tier spins the service down after 15 minutes of no inbound
-# traffic, then takes ~13s to wake back up on the next request. This pings
-# /health every 10 minutes so it never goes idle long enough to sleep.
-# See LEARNINGS.md (global, ~/.claude/LEARNINGS.md) for why this exists.
+
+# Pings /health every 10 minutes so the first request is answered quickly.
 
 on:
   schedule:

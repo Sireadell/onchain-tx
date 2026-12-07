@@ -1,39 +1,13 @@
-# Telegraph Protocol miner config.
-#
-# registrationId 111 (2026-08-18) was rejected on-chain: "endpoints.0:
-# Additional property input_schema is not allowed" / same for output_schema.
-# Confirmed against the real docs.telegraphprotocol.com/docs/miners/
-# yaml-config page (not the 2026-08-14 cached read, which missed this):
-# the endpoints[] schema is a closed set (path, external_path, method,
-# description, endpoint_base_url, content_type, multipart_fields,
-# param_map only, additionalProperties: false) — input_schema/output_schema
-# are top-level-only fields, not per-endpoint. Fixed below by moving them
-# to the top level.
-#
-# `id: 0` was WRONG — the 2026-08-14 read above conflated this field with
-# the on-chain registrationId. They are two different keys. This YAML `id`
-# is the routing key for /engine/v1/ask/{id} and must be globally unused;
-# `id: 0` collided with active miner "lacre-meteo" and caused registration
-# 125 to be REJECTED on 2026-08-20 (confirmed live on
-# explorer.telegraphprotocol.com/miners/125). Fixed 2026-08-24: id changed
-# to 9002 (checked unused against /miner-dispatcher/integrations).
-#
-# Still TODO before registering on-chain:
-#   - This file itself must be hosted at a public URL (IPFS recommended)
-#     and its SHA-256 hash committed on-chain — see miner-registration docs.
-#   - feeAddress (MACHINA payout wallet) and minPriceUsdc (floor price,
-#     min $0.01) still need to be decided and supplied to registerMiner —
-#     not part of this YAML, passed directly in the registration tx.
 
 version: "1"
 kind: miner
-id: 9002
+id: 6121
 slug: txlens
 protocol: generic
 name: TxLens
 description: >
   TxLens provides live, verifiable answers to on-chain and market questions
-  from authoritative sources. Covering 123 intents across blockchain, finance,
+  from authoritative sources. Covering 136 intents across blockchain, finance,
   weather, content, security, and general intelligence domains—each answer
   includes source attribution and fetch timestamps for transparency.
 base_url: https://telegraph-onchain-tx-lookup-miner.onrender.com
@@ -2439,12 +2413,6 @@ endpoints:
       EMBEDDING_GENERATION. Returns a deterministic 256-dimension unit text embedding. Params: text,
       or query.
 
-# input_schema/output_schema are top-level-only fields, documentation
-# surfaced to callers rather than a per-endpoint validator (confirmed
-# against docs.telegraphprotocol.com/docs/miners/yaml-config). One shared
-# object across all four endpoints below — fields not relevant to a given
-# endpoint (e.g. tx_hash on /gas-price) are simply absent from that
-# endpoint's actual response, not present-but-null.
   - path: /grid-power-price
     external_path: /grid-power-price
     method: GET
@@ -3802,17 +3770,6 @@ output_schema:
       description: /payment-method-verify only. Card network identified from the BIN (e.g. Visa, Mastercard), when recognizable.
 
 semantics:
-  # label_field is the ONE field the engine grades. It was `status`, which
-  # holds a single word ("confirmed", "ok", "LOW"). Measured 2026-08-30 with
-  # the live ONCHAIN_TX_LOOKUP grading module (champion #642) on this miner's
-  # own output, same question and same ground truth: "confirmed" scored
-  # 0.0050 while the `summary` sentence scored 0.9982. We were computing the
-  # winning answer and submitting a single word in its place.
-  #
-  # `answer` carries the full sentence on every endpoint (src/app.js fills it
-  # from `summary` where a route does not set its own). The fraud routes set
-  # their own richer `answer`; that intent already scores ~0.99 and keeps the
-  # exact text it has today.
   signal_mapping:
     label_field: answer
     reason_field: summary
@@ -3958,16 +3915,6 @@ semantics:
 docs:
   repository: https://github.com/Sireadell/onchain-tx
 
-# Where TxLens reports failures inside its JSON body. message_path and
-# code_path only make failures readable to callers; they do not change
-# which calls count as failures.
-#
-# status_path is deliberately NOT declared. TxLens uses real HTTP status
-# codes, and the docs say to omit status_path in that case. Declaring it
-# here would be actively harmful: a successful lookup that legitimately
-# answers "not_found" (a hash that is not on chain) carries
-# status: not_found in a 200 response, and would be reclassified as a
-# failed call.
 errors:
   message_path: summary
   code_path: error

@@ -1,0 +1,120 @@
+# TxLens
+
+TxLens is a Telegraph miner (id 6121) that answers live questions for apps, from "did this transaction go through" to "is this website safe", and every paid answer it gives leaves a public receipt you can check yourself.
+
+Built for the Telegraph Protocol Season II hackathon, Miner track. This entry is prize-eligible. @Telegraphprotoc
+
+## What it answers
+
+Its public record lists 136 request types. Here they are by group.
+
+| Group | Examples |
+|---|---|
+| Blockchain and crypto | transaction lookup, gas price, wallet balance, token holders, token supply, total value locked, crypto price and yield, transfer checks, wash trading, validator performance |
+| Money and markets | stock price, currency exchange, economic indicators, loan rates, power prices, fraud and transaction risk, invoice and payment checks |
+| Security | SSL certificates, DNS records, link safety and scans, known software flaws (CVE), malware file checks, risky IP addresses, sanctions lists, email security |
+| Weather and places | forecasts, storm alerts, air quality, IP location |
+| Travel and shipping | ship positions, port congestion, parcel status, route times, delivery windows, flights, hotels |
+| Search and text | web, news and paper search, fact checks, research summaries, translation, sentiment, grammar, spotting machine-written text |
+| Companies, people and media | company registry lookups, business identity, vendor checks, document and media authenticity |
+| Results | sports scores, game results, how real-world events turned out |
+
+The full list with every parameter is in [miner.yaml](miner.yaml).
+
+## One-minute proof
+
+You need Windows PowerShell and nothing else. No keys, no account.
+
+**1. Look up one paid answer in the public records.** This is a real request another team's app paid TxLens for.
+
+```powershell
+$r = Invoke-RestMethod -Uri "https://devnode.telegraphprotocol.com/v1/blocks/44/deliveries/0xfaf21c91c5b7ea4bc3c5b869daef677ed213e723687068da6d94e7c6955b6e17" -UserAgent "txlens-check"
+$r.delivery
+```
+
+You should see `miner_id : 6121`, `class : paid_consumer` and `usdc : 10000`, which is 0.01 USDC.
+
+**2. See TxLens's live standing.**
+
+```powershell
+$m = (Invoke-RestMethod -Uri "https://devnode.telegraphprotocol.com/miner-dispatcher/integrations" -UserAgent "txlens-check") | Where-Object { $_.id -eq "6121" }
+$m.total_requests_served
+($m.scores | Where-Object { $_.rank -eq 1 }).Count
+$m.scores | Sort-Object score | Format-Table intent_id, rank, score
+```
+
+The first line is how many requests TxLens has served so far. The second is how many request types it ranks first on in the latest round. The table shows every score, worst first.
+
+**3. Run it on your own computer.** You need Node.js 22 or newer and Git.
+
+```powershell
+git clone https://github.com/Sireadell/onchain-tx.git
+cd onchain-tx
+npm install
+Copy-Item .env.example .env
+node --env-file-if-exists=.env -e "import('./src/app.js').then(m => m.buildApp().listen(3000, () => console.log('ready on 3000')))"
+```
+
+Leave that window open. In a second PowerShell window:
+
+```powershell
+curl.exe "http://localhost:3000/health"
+curl.exe "http://localhost:3000/ssl-check?domain=example.com&query=Is%20the%20SSL%20certificate%20for%20example.com%20valid"
+curl.exe "http://localhost:3000/crypto-price?symbol=BTC&query=What%20is%20the%20price%20of%20BTC%20in%20USD"
+```
+
+These answers need no keys. Blockchain lookups do. For the full version, put a free key from ankr.com in `ANKR_API_KEY` inside `.env`, then start it with `npm start`. The other keys in `.env.example` are optional. Each one switches on or improves a few more request types.
+
+## The numbers
+
+These were pulled on 7 December 2026, in scoring round 137. Scores are redone every round, so your numbers will be different. The public record only keeps the latest round.
+
+| Number | How to check |
+|---|---|
+| 5,603 requests served | Step 2 above, first line. It only goes up. |
+| 65 request types scored | Step 2 above, count the rows in the table |
+| First place on 14 types in round 137 | Step 2 above, second line. This moves every round. |
+| Average score 0.576 | Average the score column from step 2. Among the 7 miners that cover 20 or more types, that put TxLens 3rd. |
+| 2,343 paid requests from 82 wallets, rounds 1 to 80 | Run the count below. It reads 80 rounds and takes a few minutes. |
+
+```powershell
+$n = 0; $w = @{}
+1..80 | ForEach-Object {
+  $b = Invoke-RestMethod -Uri "https://devnode.telegraphprotocol.com/v1/blocks/$_" -UserAgent "txlens-check"
+  $b.body.deliveries | Where-Object { $_.miner_id -eq "6121" -and $_.class -eq "paid_consumer" } | ForEach-Object { $n++; $w[$_.payer] = 1 }
+}
+"$n paid requests from $($w.Count) wallets"
+```
+
+## Real app use
+
+Every sale is in the public records, so you don't have to take my word for any of this.
+
+Up to round 80 (29 November), TxLens was paid for 2,343 requests by 82 different wallets. A wallet isn't an app, so I only count an app when I can tie it to a receipt.
+
+Six other teams keep TxLens receipts in their own public code, and the records confirm each one as a TxLens sale. Each of those repos has a different owner from ours. I call them Team A to F here rather than naming them. Their wallets made 242 paid requests between them. Team A's wallet came back on 8 different days across 9 request types, and Team B's on 10 days across 13 types.
+
+| Team | Request type | Round | Receipt |
+|---|---|---|---|
+| Team A | EVENT_OUTCOME_RESOLUTION_GENERAL | 54 | 0xd9932dac4a765c2c8e4a31b859292ef86248ea757abc324d2f39c0529a216f5c |
+| Team B | SANCTIONS_SCREENING_MATCH_GENERAL | 18 | 0xd9d7cf24e015c09902231e9d393c560e7e2f1f43a88e038480abe9d3f85e83b8 |
+| Team C | VESSEL_TELEMETRY_VERIFY_GENERAL | 44 | 0xfaf21c91c5b7ea4bc3c5b869daef677ed213e723687068da6d94e7c6955b6e17 |
+| Team E | WEB_SEARCH_GENERAL | 46 | 0x29a22d06f3f145a80a0c1712306e7cd2b5adc03178b1d0d49fd54d2e034240f5 |
+
+To check any of them, put the round and receipt into this address and open it with the command from step 1:
+
+```
+https://devnode.telegraphprotocol.com/v1/blocks/{round}/deliveries/{receipt}
+```
+
+Each record shows the receipt, the paying wallet, the miner id, the request type and the price, with a proof against that round's record.
+
+Acceptor is our own app. It made 10 paid requests to TxLens on 27 and 28 November. I'm listing it so you know it's there, and I'm not counting it as outside use.
+
+## What this is not
+
+- **Not good at everything.** In round 133, eight request types scored 0.00 (speech to text, warehouse stock, code patch checks, some travel and shipping checks, and SLA compliance). They scored above zero by round 137, but scores move every round and some types will dip again.
+- **Not first on most types.** It led on 14 of the 65 types it was scored on in round 137. Two of the miners that cover 20 or more types had a higher average score.
+- **Not a fixed rank.** Ranks are redone every round. A type it leads today can drop tomorrow without any change on our side.
+- **Not proof of ranked routing.** The records don't show whether a request reached TxLens through Telegraph's ranking or was sent to it directly, so I don't claim either.
+- **Not all outside use.** Our own app Acceptor made 10 of the paid requests. It's named above and left out of any claim.
