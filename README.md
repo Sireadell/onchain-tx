@@ -4,6 +4,8 @@ TxLens is a Telegraph miner (id 6121) that answers live questions for apps, from
 
 Built for the Telegraph Protocol Season II hackathon, Miner track. This entry is prize-eligible. @Telegraphprotoc
 
+Everything here runs on Telegraph's test network. Payments are test USDC, not real money.
+
 ## What it answers
 
 Its public record lists 136 request types. Here they are by group.
@@ -67,14 +69,14 @@ These answers need no keys. Blockchain lookups do. For the full version, put a f
 
 ## The numbers
 
-These were pulled on 7 December 2026, in scoring round 137. Scores are redone every round, so your numbers will be different. The public record only keeps the latest round.
+These were pulled on 7 December 2026, in scoring round 138. Scores are redone every round, so your numbers will be different. The public record only keeps the latest round.
 
 | Number | How to check |
 |---|---|
-| 5,603 requests served | Step 2 above, first line. It only goes up. |
-| 65 request types scored | Step 2 above, count the rows in the table |
-| First place on 14 types in round 137 | Step 2 above, second line. This moves every round. |
-| Average score 0.576 | Average the score column from step 2. Among the 7 miners that cover 20 or more types, that put TxLens 3rd. |
+| 5,670 requests served | Step 2 above, first line. It only goes up. |
+| 52 request types scored | Step 2 above, count the rows in the table |
+| First place on 10 types in round 138 | Step 2 above, second line. This moves every round. |
+| Average score 0.624 | Average the score column from step 2. Among the 5 miners scored on 20 or more types, that was the highest. |
 | 2,343 paid requests from 82 wallets, rounds 1 to 80 | Run the count below. It reads 80 rounds and takes a few minutes. |
 
 ```powershell
@@ -114,7 +116,7 @@ Acceptor is our own app. It made 10 paid requests to TxLens on 27 and 28 Novembe
 ## What this is not
 
 - **Not good at everything.** In round 133, eight request types scored 0.00 (speech to text, warehouse stock, code patch checks, some travel and shipping checks, and SLA compliance). They scored above zero by round 137, but scores move every round and some types will dip again.
-- **Not first on most types.** It led on 14 of the 65 types it was scored on in round 137. Two of the miners that cover 20 or more types had a higher average score.
+- **Not first on most types.** It led on 10 of the 52 types it was scored on in round 138. One round earlier, it was not the highest on average among miners that cover 20 or more types.
 - **Not a fixed rank.** Ranks are redone every round. A type it leads today can drop tomorrow without any change on our side.
 - **Not proof of ranked routing.** The records don't show whether a request reached TxLens through Telegraph's ranking or was sent to it directly, so I don't claim either.
 - **Not all outside use.** Our own app Acceptor made 10 of the paid requests. It's named above and left out of any claim.
