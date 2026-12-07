@@ -101,7 +101,9 @@ Six other teams keep TxLens receipts in their own public code, and the records c
 | Team A | EVENT_OUTCOME_RESOLUTION_GENERAL | 54 | 0xd9932dac4a765c2c8e4a31b859292ef86248ea757abc324d2f39c0529a216f5c |
 | Team B | SANCTIONS_SCREENING_MATCH_GENERAL | 18 | 0xd9d7cf24e015c09902231e9d393c560e7e2f1f43a88e038480abe9d3f85e83b8 |
 | Team C | VESSEL_TELEMETRY_VERIFY_GENERAL | 44 | 0xfaf21c91c5b7ea4bc3c5b869daef677ed213e723687068da6d94e7c6955b6e17 |
+| Team D | LIQUIDITY_DEPTH_VERIFY_GENERAL | 15 | 0x9f90a3a6fcccb8ae582fd3b1ff687294e096d67ed870bcccdc369eb34d5465f5 |
 | Team E | WEB_SEARCH_GENERAL | 46 | 0x29a22d06f3f145a80a0c1712306e7cd2b5adc03178b1d0d49fd54d2e034240f5 |
+| Team F | WASH_TRADING_DETECTION_GENERAL | 18 | 0x5471711cb67673bfbc027fd607a8cc91c11d2fd7ba7c00ced4451b4cbdc5f97f |
 
 To check any of them, put the round and receipt into this address and open it with the command from step 1:
 
