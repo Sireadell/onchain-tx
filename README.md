@@ -77,11 +77,11 @@ These were pulled on 7 December 2026, in scoring round 138. Scores are redone ev
 | 52 request types scored | Step 2 above, count the rows in the table |
 | First place on 10 types in round 138 | Step 2 above, second line. This moves every round. |
 | Average score 0.624 | Average the score column from step 2. Among the 5 miners scored on 20 or more types, that was the highest. |
-| 2,343 paid requests from 82 wallets, rounds 1 to 80 | Run the count below. It reads 80 rounds and takes a few minutes. |
+| 3,980 paid requests from 107 wallets, rounds 1 to 138 | Run the count below. It reads 138 rounds and takes a few minutes. |
 
 ```powershell
 $n = 0; $w = @{}
-1..80 | ForEach-Object {
+1..138 | ForEach-Object {
   $b = Invoke-RestMethod -Uri "https://devnode.telegraphprotocol.com/v1/blocks/$_" -UserAgent "txlens-check"
   $b.body.deliveries | Where-Object { $_.miner_id -eq "6121" -and $_.class -eq "paid_consumer" } | ForEach-Object { $n++; $w[$_.payer] = 1 }
 }
@@ -92,9 +92,9 @@ $n = 0; $w = @{}
 
 Every sale is in the public records, so you don't have to take my word for any of this.
 
-Up to round 80 (29 November), TxLens was paid for 2,343 requests by 82 different wallets. A wallet isn't an app, so I only count an app when I can tie it to a receipt.
+Up to round 138 (7 December), TxLens was paid for 3,980 requests by 107 different wallets. 29 of those came from our own app, which leaves 3,951 requests from 106 wallets. A wallet isn't an app, so I only count an app when I can tie it to a receipt.
 
-Six other teams keep TxLens receipts in their own public code, and the records confirm each one as a TxLens sale. Each of those repos has a different owner from ours. I call them Team A to F here rather than naming them. Their wallets made 242 paid requests between them. Team A's wallet came back on 8 different days across 9 request types, and Team B's on 10 days across 13 types.
+Six other teams keep TxLens receipts in their own public code, and the records confirm each one as a TxLens sale. Each of those repos has a different owner from ours. I call them Team A to F here rather than naming them. Their wallets made 768 paid requests between them. Team A's wallet came back on 17 different days across 25 request types, and Team B's on 13 days across 18 types.
 
 | Team | Request type | Round | Receipt |
 |---|---|---|---|
@@ -113,7 +113,7 @@ https://devnode.telegraphprotocol.com/v1/blocks/{round}/deliveries/{receipt}
 
 Each record shows the receipt, the paying wallet, the miner id, the request type and the price, with a proof against that round's record.
 
-Acceptor is our own app. It made 10 paid requests to TxLens on 27 and 28 November. I'm listing it so you know it's there, and I'm not counting it as outside use.
+Acceptor is our own app. It made 29 paid requests to TxLens between 27 November and 7 December. I'm listing it so you know it's there, and I'm not counting it as outside use.
 
 ## What this is not
 
@@ -121,4 +121,4 @@ Acceptor is our own app. It made 10 paid requests to TxLens on 27 and 28 Novembe
 - **Not first on most types.** It led on 10 of the 52 types it was scored on in round 138. One round earlier, it was not the highest on average among miners that cover 20 or more types.
 - **Not a fixed rank.** Ranks are redone every round. A type it leads today can drop tomorrow without any change on our side.
 - **Not proof of ranked routing.** The records don't show whether a request reached TxLens through Telegraph's ranking or was sent to it directly, so I don't claim either.
-- **Not all outside use.** Our own app Acceptor made 10 of the paid requests. It's named above and left out of any claim.
+- **Not all outside use.** Our own app Acceptor made 29 of the paid requests. It's named above and left out of any claim.
