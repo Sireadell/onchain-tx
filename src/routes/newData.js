@@ -371,6 +371,26 @@ export const liquidityRouter = both(Router(), async (req, res) => {
 
 /* ---------- API_HEALTH_CHECK / SERVER_UPTIME_MONITOR ---------- */
 class ProbeError extends Error {}
+const statusWord = (s) => (s >= 200 && s < 300 ? 'success' : s === 429 ? 'rate limited, reachable but not a success' : s >= 300 && s < 400 ? 'redirect' : s >= 400 && s < 500 ? 'client error, reachable but not a success' : 'server error');
+// One probe: success is a 2xx reply. A 4xx or 429 means the server answered but not with a success.
+async function probeOnce(parsed) {
+  const t0 = Date.now();
+  try {
+    const r = await fetch(parsed, { method: 'GET', redirect: 'follow', signal: AbortSignal.timeout(10_000), headers: { 'user-agent': 'txlens-health/1.0', accept: 'application/json, text/html;q=0.9, */*;q=0.5' } });
+    const type = (r.headers.get('content-type') || '').split(';')[0].trim() || null;
+    let parses = null;
+    try {
+      const body = (await r.text()).slice(0, 200_000).trim();
+      if (/json/i.test(type || '') || /^[[{]/.test(body)) { try { JSON.parse(body); parses = true; } catch { parses = false; } }
+    } catch { /* body unreadable */ }
+    return { ok: r.status >= 200 && r.status < 300, status: r.status, ms: Date.now() - t0, type, parses };
+  } catch (e) {
+    const code = String(e?.cause?.code || e?.cause?.message || e?.message || e?.name);
+    const tls = /SSL|TLS|CERT|HANDSHAKE|ALERT|DEPTH_ZERO|SELF_SIGNED|EPROTO/i.test(code);
+    const error = tls ? `TLS handshake or certificate failure: ${code}` : /TIMEOUT|abort/i.test(`${code} ${e?.name}`) ? 'timed out after 10 seconds' : /ECONNRESET/.test(code) ? 'connection reset by the server before any reply, often a refused TLS handshake (ECONNRESET)' : code;
+    return { ok: false, status: 0, ms: Date.now() - t0, error };
+  }
+}
 function healthHandler(intent, kind) {
   return both(Router(), async (req, res) => {
     const p = params(req);
@@ -382,19 +402,21 @@ function healthHandler(intent, kind) {
       const parsed = parsePublicUrl(url, ProbeError, 'probed');
       await assertResolvesPublic(parsed, ProbeError, 'probed');
       const runs = [];
-      for (let i = 0; i < 3; i++) {
-        const t0 = Date.now();
-        try {
-          const r = await fetch(parsed, { method: 'GET', redirect: 'follow', signal: AbortSignal.timeout(10_000), headers: { 'user-agent': 'txlens-health/1.0' } });
-          runs.push({ ok: r.status < 500, status: r.status, ms: Date.now() - t0 });
-        } catch (e) { runs.push({ ok: false, status: 0, ms: Date.now() - t0, error: e.name }); }
-      }
+      for (let i = 0; i < 3; i++) runs.push(await probeOnce(parsed));
       const okN = runs.filter((r) => r.ok).length;
-      const ms = runs.filter((r) => r.ok).map((r) => r.ms);
+      const reached = runs.filter((r) => r.status > 0);
+      const ms = reached.map((r) => r.ms);
       const avg = ms.length ? Math.round(ms.reduce((a, b) => a + b, 0) / ms.length) : null;
-      const state = okN === 3 ? 'Healthy' : okN > 0 ? 'Degraded' : 'Down';
-      const summary = `${state}. ${parsed.hostname} answered ${okN} of 3 probes${avg != null ? ` with an average of ${avg} ms` : ''}; last HTTP status ${runs[runs.length - 1].status || 'no response'}. Checked ${now()}.`;
-      res.json({ status: 'ok', summary, answer: summary, state, probes_ok: okN, probes: runs, avg_latency_ms: avg, confidence: 0.9, canonical: [kind, parsed.hostname].join(':'), checked_at: now() });
+      const last = runs[runs.length - 1];
+      const state = okN === 3 ? 'Healthy' : (okN > 0 || reached.some((r) => r.status < 500)) ? 'Degraded' : 'Down';
+      const seen = [...new Set(runs.map((r) => r.status || r.error))].join(', ');
+      const what = last.status ? `HTTP ${last.status} ${statusWord(last.status)}${last.type ? `, ${last.type}` : ''}${last.parses === true ? ', body parses as JSON' : last.parses === false ? ', body is not valid JSON' : ''}` : `no HTTP reply (${last.error})`;
+      const asked = /\bsuccess|\b2xx\b|\bparses?\b|\bjson\b/i.test(String(raw));
+      const verdict = asked ? (okN === 3 ? 'Yes, it responds with a success status. ' : 'No, it does not respond with a success status. ') : '';
+      const past = String(raw).match(/\b(20\d\d-\d\d-\d\d)[ T](\d\d:\d\d)/);
+      const pastNote = past && Date.parse(`${past[1]}T${past[2]}:00Z`) < Date.now() - 3_600_000 ? ` This is a live check made now, it cannot observe the state at ${past[1]} ${past[2]} UTC.` : '';
+      const summary = `${verdict}${state}. ${parsed.hostname} gave ${okN} successful replies out of 3 probes${avg != null ? `, average ${avg} ms (${Math.min(...ms)} to ${Math.max(...ms)} ms)` : ''}. Observed: ${what}${seen && runs.some((r) => r.status !== last.status) ? `; statuses seen: ${seen}` : ''}.${pastNote} Checked ${now()}.`;
+      res.json({ status: 'ok', summary, answer: summary, state, probes_ok: okN, http_status: last.status || null, content_type: last.type ?? null, body_parses: last.parses ?? null, avg_latency_ms: avg, probes: runs.map((r) => ({ ok: r.ok, status: r.status, ms: r.ms })), confidence: 0.9, canonical: [kind, parsed.hostname].join(':'), checked_at: now() });
     } catch (e) {
       // Found live 2026-11-16: scorer questions name hosts that do not exist
       // ("https://app.example.com/login", the retired api.coindesk.com). A

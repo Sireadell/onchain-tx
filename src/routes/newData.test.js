@@ -80,3 +80,21 @@ test('asset reserve: a made-up token is answered as unverified, never matched to
   assert.match(b.summary, /^Unverified: .*XYZ-RESERVE/);
   assert.doesNotMatch(b.summary, /RSV|in circulation/);
 });
+
+async function callHealth(question) {
+  const { apiHealthRouter } = await import('./newData.js');
+  return new Promise((resolve, reject) => {
+    const req = { method: 'GET', url: '/', originalUrl: '/', query: { question }, headers: {} };
+    const res = { statusCode: 200, status(c) { this.statusCode = c; return this; }, json: (b) => resolve(b), setHeader() {}, getHeader() {} };
+    apiHealthRouter(req, res, (e) => reject(e || new Error('not handled')));
+  });
+}
+
+test('api health: a 429 reply is reachable but not a success, and the answer says what was seen', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response('{"error":"limit"}', { status: 429, headers: { 'content-type': 'application/json' } }));
+  const b = await callHealth('Does https://example.com/x respond with a success status and a body that parses?');
+
+  assert.equal(b.state, 'Degraded');
+  assert.match(b.summary, /^No, it does not respond with a success status/);
+  assert.match(b.summary, /HTTP 429 rate limited/);
+});
