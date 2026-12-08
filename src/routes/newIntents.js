@@ -119,7 +119,10 @@ socialBotRouter.use(async (req, res, next) => {
 const travelDisruptionJudge = judge({
   intent: 'TRAVEL_DISRUPTION', canonical: 'travel-disruption',
   role: 'You assess travel disruption risk for a flight, route, airport or trip.',
-  task: 'From the supplied flight, route, date and any news or weather given, estimate the disruption risk and name the main drivers such as weather, strikes, air traffic control limits, airport congestion or seasonal patterns. State clearly that live status must be confirmed with the carrier.',
+  task: 'Name the exact service from the question (for example the MBTA Red Line 7:15 AM train from Alewife to Braintree, or the airline and route). '
+    + 'Say plainly that you have no live feed for it and so cannot confirm whether it is on time, then give the official place to check (the operator\'s live alerts page or app, for example mbta.com/alerts), '
+    + 'and name the usual causes of delay for that service or route such as signal problems, track work, weather, strikes or air traffic control limits. '
+    + 'Never answer with only the word Unknown: always add the service name, where to check, and the typical risks.',
   verdicts: ['High risk', 'Moderate risk', 'Low risk', 'Unknown'],
   keys: ['flight', 'route', 'airport', 'trip', 'origin', 'destination', 'date', 'airline'],
   emptyHint: 'I cannot assess travel disruption because no flight, route or airport was supplied. Pass it as the flight or query parameter.',
@@ -142,7 +145,6 @@ travelDisruptionRouter.use(async (req, res, next) => {
       status: 'ok',
       answer,
       summary: answer,
-      reason: answer,
       ...facts,
       ...(faa ? { airport_status: faa.airport_status, faa_updated: faa.faa_updated } : {}),
       confidence: flight.found ? 0.85 : 0.6,

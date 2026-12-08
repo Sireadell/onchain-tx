@@ -140,7 +140,7 @@ export async function lookupFlight(text, { now = new Date() } = {}) {
   if (!route) {
     const c = candidates[0];
     const why = `Flight ${c} was not found: it is not in the public route database, and no aircraft with that callsign is being tracked right now. Check the number (airline code and digits) and send it again with the date and the airports.${dateNote}`;
-    return { found: false, verdict: 'not_found', flight: c, answer: why, reason: why };
+    return { found: false, verdict: 'not_found', flight: c, answer: why };
   }
   const live = await livePosition(route.icao);
   const parts = [`Flight ${route.iata} (${route.airline ?? 'airline unknown'}) is listed in the route database as ${place(route.from)} to ${place(route.to)}.`];
@@ -165,18 +165,18 @@ export async function lookupFlight(text, { now = new Date() } = {}) {
   } else if (live.checked) {
     verdict = 'not_found';
     found = false;
-    parts.push(`No live aircraft is transmitting the callsign ${route.icao} right now, so the flight is not in the air at this moment: it has not departed yet, has already landed, or is not operating today.`);
+    parts.push(`No live aircraft is transmitting ${route.icao} right now, so it is not airborne: not yet departed, already landed, or not operating today.`);
   } else {
     verdict = 'unverified';
     found = false;
     parts.push('The live position service did not answer, so whether it is airborne could not be checked.');
   }
-  parts.push('Delays, cancellations and gate changes are published only by the airline and the airport boards; no free public feed carries them, so none is reported here.');
+  parts.push('Delays and gate changes are published only by the airline, so none is reported here.');
   if (dateNote) parts.push(dateNote.trim());
   return {
     found, verdict, flight: route.iata, callsign: route.icao, airline: route.airline,
     origin: route.from, destination: route.to, airborne: Boolean(live.aircraft && !live.aircraft.onGround),
-    position: live.aircraft, answer: parts.join(' '), reason: parts.join(' '),
+    position: live.aircraft, answer: parts.join(' '),
     airports: [route.from?.code, route.to?.code].filter(Boolean),
     source: 'adsbdb route database and adsb.lol and adsb.fi live positions',
   };
