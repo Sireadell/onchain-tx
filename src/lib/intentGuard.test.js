@@ -188,3 +188,10 @@ test('widened guards still reject obvious cross-intent and unrelated wording', (
     assert.equal(freeTextMatchesIntent(text, GAS_CUES), false, text);
   }
 });
+
+test('storm cues accept plural storm words', async () => {
+  const { questionMatchesIntent, STORM_CUES } = await import('./intentGuard.js');
+  assert.equal(questionMatchesIntent('What is the risk of severe thunderstorms in Denver, Colorado over the next 72 hours?', STORM_CUES), true);
+  assert.equal(questionMatchesIntent('Any tornadoes expected near Dallas?', STORM_CUES), true);
+  assert.equal(questionMatchesIntent('Will it rain in Paris?', STORM_CUES), false);
+});

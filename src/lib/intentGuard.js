@@ -49,7 +49,7 @@ const STORM_WORD = String.raw`(?:storm|storms|weather|severe\s+weather|hurricane
 const STORM_SIGNAL_WORD = String.raw`(?:alert|alerts|warning|warnings|advisory|advisories)`;
 const NON_WEATHER_WARNING = String.raw`(?:bitcoin|crypto|account|drug|medicine|medical|patient|FDA|product|recall|stock|share|earnings|financial|bank|company)`;
 export const STORM_CUES = new RegExp(
-  String.raw`\b(?:storm|storms|severe\s+weather|wind|winds|gust|gusts|gale|squall|thunder|thunderstorm|hail|hurricane|cyclone|typhoon|tornado|blizzard|flood|flooding|disruption\s+risk)\b`
+  String.raw`\b(?:storm|storms|severe\s+weather|wind|winds|gust|gusts|gales?|squalls?|thunder(?:storms?)?|hail(?:storms?)?|hurricanes?|cyclones?|typhoons?|tornado(?:es|s)?|blizzards?|floods?|flooding|lightning|disruption\s+risk)\b`
   + String.raw`|\b${STORM_WORD}\b(?:(?!\?).){0,20}\b${STORM_SIGNAL_WORD}\b`
   + String.raw`|\b${STORM_SIGNAL_WORD}\b(?:(?!\?).){0,20}\b${STORM_WORD}\b`
   // "under a warning" is conventional weather-alert wording. Keep it

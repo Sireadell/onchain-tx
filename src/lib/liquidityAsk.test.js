@@ -24,3 +24,10 @@ test('a huge pool with almost no trading is flagged as inflated', () => {
   assert.equal(isInflatedPool({ liquidity: { usd: 80e6 }, volume: { h24: 40e6 } }), false);
   assert.equal(isInflatedPool({ liquidity: { usd: 20000 }, volume: { h24: 0 } }), false);
 });
+
+test('poolAddressFrom reads a Solana pool account and an EVM address, not a plain question', async () => {
+  const { poolAddressFrom } = await import('./liquidityAsk.js');
+  assert.equal(poolAddressFrom('the Raydium CLMM pool at address 8EzbUfvcRT1Q6RL462ekGkgqbxsPmwC5FMLQZhSPMjJ3 on the Solana chain'), '8EzbUfvcRT1Q6RL462ekGkgqbxsPmwC5FMLQZhSPMjJ3');
+  assert.equal(poolAddressFrom('pool 0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640 on Ethereum'), '0x88e6A0c2dDD26FEEb64F039a2c41296FcB3f5640');
+  assert.equal(poolAddressFrom('Verify total liquidity for rETH/WETH on Balancer'), null);
+});

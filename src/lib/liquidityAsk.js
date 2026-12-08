@@ -61,48 +61,73 @@ export const isInflatedPool = (p) => {
 
 const money = (n) => `$${Math.round(n).toLocaleString('en-US')}`;
 
+// A pool or token contract named by its address: a Solana account (base58) or
+// an EVM 0x address. Found live 2026-12-08: "the Raydium CLMM pool at address
+// 8EzbUf... on the Solana chain" was answered "no pool found" because only
+// token symbols were searched.
+export function poolAddressFrom(text) {
+  const t = String(text ?? '');
+  return /\b0x[0-9a-fA-F]{40}\b/.exec(t)?.[0]
+    ?? /(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])/.exec(t)?.[0]
+    ?? null;
+}
+
+async function poolsByAddress(addr, chain) {
+  const isEvm = addr.startsWith('0x');
+  const chains = isEvm ? (chain ? [chain] : ['ethereum', 'base', 'arbitrum', 'optimism', 'polygon', 'bsc']) : ['solana'];
+  for (const c of chains) {
+    const res = await fetch(`https://api.dexscreener.com/latest/dex/pairs/${c}/${encodeURIComponent(addr)}`, { signal: AbortSignal.timeout(9_000), headers: { Accept: 'application/json' } }).catch(() => null);
+    const pairs = res?.ok ? (await res.json().catch(() => ({}))).pairs ?? [] : [];
+    const hit = pairs.filter((p) => p.liquidity?.usd);
+    if (hit.length) return hit;
+  }
+  return [];
+}
+
 export async function liquidityFor(text) {
   const ask = parseLiquidityAsk(text);
-  if (!ask.a) return null;
-  const queries = ask.b ? [`${ask.a} ${ask.b}`, `${ask.a}/${ask.b}`] : [ask.a];
-  let pools = [];
-  for (const q of queries) {
+  const addr = poolAddressFrom(text);
+  const byAddr = addr ? await poolsByAddress(addr, ask.chain).catch(() => []) : [];
+  if (!ask.a && !byAddr.length) return null;
+  const queries = ask.a ? (ask.b ? [`${ask.a} ${ask.b}`, `${ask.a}/${ask.b}`] : [ask.a]) : [];
+  let pools = byAddr;
+  for (const q of byAddr.length ? [] : queries) {
     pools = (await search(q).catch(() => [])).filter((p) => p.liquidity?.usd);
     if (pools.length) break;
   }
   const matchPair = (p) => (ask.b
     ? (same(p.baseToken.symbol, ask.a) && same(p.quoteToken.symbol, ask.b)) || (same(p.baseToken.symbol, ask.b) && same(p.quoteToken.symbol, ask.a))
     : same(p.baseToken.symbol, ask.a) || same(p.quoteToken.symbol, ask.a));
-  let list = pools.filter(matchPair);
+  let list = byAddr.length ? byAddr : pools.filter(matchPair);
   const notes = [];
-  if (ask.chain) {
+  if (ask.chain && !byAddr.length) {
     const onChain = list.filter((p) => p.chainId === ask.chain);
     if (onChain.length) list = onChain; else if (list.length) notes.push(`no matching pool was listed on ${ask.chain}, so pools on other chains are shown`);
   }
-  if (ask.dex) {
+  if (ask.dex && !byAddr.length) {
     const key = ask.dex.replace(/\s+/g, '');
     const onDex = list.filter((p) => String(p.dexId).toLowerCase().includes(key));
     if (onDex.length) list = onDex; else list = [];
   }
-  if (ask.version) {
+  if (ask.version && !byAddr.length) {
     const v = list.filter((p) => (p.labels ?? []).some((l) => String(l).toLowerCase() === `v${ask.version}`));
     if (v.length) list = v; else if (list.length) notes.push(`DexScreener does not label a v${ask.version} pool for this pair, so pools of any version are shown`);
   }
-  if (ask.fee) {
+  if (ask.fee && !byAddr.length) {
     const tier = ask.fee.replace(/^0+/, '');
     const f = list.filter((p) => (p.labels ?? []).some((l) => String(l).includes(tier)));
     if (f.length) list = f;
   }
   const sound = list.filter((p) => !isInflatedPool(p));
   if (list.length && !sound.length) {
-    const what = ask.b ? `${ask.a}/${ask.b}` : ask.a;
+    const what = ask.b ? `${ask.a}/${ask.b}` : (ask.a ?? addr);
     const why = `Every DexScreener pool listed for ${what}${ask.dex ? ` at ${ask.dex}` : ''} shows a huge balance with almost no trading, which points to look-alike tokens with inflated listings, so no liquidity depth is stated. Send the pool contract address and the figures are read directly.`;
     return { found: false, answer: why, reason: why };
   }
   list = sound;
   list.sort((x, y) => y.liquidity.usd - x.liquidity.usd);
   if (!list.length) {
-    const what = ask.b ? `${ask.a}/${ask.b}` : ask.a;
+    const what = ask.b ? `${ask.a}/${ask.b}` : (ask.a ?? addr);
     const why = `No DEX pool for ${what}${ask.chain ? ` on ${ask.chain}` : ''}${ask.dex ? ` at ${ask.dex}` : ''} with listed liquidity was found on DexScreener, so no liquidity depth is stated. Send the pool contract address or the exact pair and the figures are read directly.`;
     return { found: false, answer: why, reason: why };
   }
