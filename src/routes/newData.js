@@ -11,6 +11,7 @@ import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { searchWeb, hasWebSearchProvider } from '../lib/webSearch.js';
 import { parsePublicUrl, assertResolvesPublic } from '../lib/ssrfGuard.js';
 import { reserveCheck } from '../lib/assetReserve.js';
+import { parseCountyKey, countyDailyAqi } from '../lib/epaCountyAqi.js';
 
 const params = (req) => (req.method === 'GET' ? req.query : req.body) ?? {};
 const get = (p, keys) => firstUsableValue(...keys.map((k) => p?.[k]));
@@ -94,6 +95,50 @@ export function pastDateFromText(text, today = new Date()) {
   return date < today.toISOString().slice(0, 10) ? date : null;
 }
 
+const NOT_A_PLACE = /^(?:PM\d|AQI|NO2|O3|SO2|CO|US|EPA|WHO|UTC|GMT|AQS|FIPS|Good|Moderate|Unhealthy|Very|Hazardous|Satisfactory|Poor|Fair)\b/;
+const QUESTION_WORDS = /^(?:What|Which|When|Where|Who|How|Does|Do|Did|Is|Are|Was|Were|Can|Could|Should|Would|Will|Report|Give|Show|Tell|Check|Sensor|Use|Please|Find|Get|Air|Quality|Index|The|For|On|In|At|Of|And|Or|Our|My|We|Today|Yesterday|Current|Overall|Daily|Hourly|Reading|Monitor|Monitoring)$/;
+
+const US_STATES = ['Alabama', 'Alaska', 'Arizona', 'Arkansas', 'California', 'Colorado', 'Connecticut', 'Delaware', 'Florida', 'Georgia', 'Hawaii', 'Idaho', 'Illinois', 'Indiana', 'Iowa', 'Kansas', 'Kentucky', 'Louisiana', 'Maine', 'Maryland', 'Massachusetts', 'Michigan', 'Minnesota', 'Mississippi', 'Missouri', 'Montana', 'Nebraska', 'Nevada', 'New Hampshire', 'New Jersey', 'New Mexico', 'New York', 'North Carolina', 'North Dakota', 'Ohio', 'Oklahoma', 'Oregon', 'Pennsylvania', 'Rhode Island', 'South Carolina', 'South Dakota', 'Tennessee', 'Texas', 'Utah', 'Vermont', 'Virginia', 'Washington', 'West Virginia', 'Wisconsin', 'Wyoming', 'District of Columbia', 'Puerto Rico'];
+
+// The geocoder's first hit for "Prince William" is in Indiana; when the
+// question names the region ("Prince William, Virginia"), prefer a hit there.
+export function pickHit(results, raw) {
+  if (!results?.length) return null;
+  const text = String(raw);
+  const region = US_STATES.find((s) => new RegExp(`,\\s*${s}\\b`).test(text))
+    ?? /,\s*([A-Z][\w ]+?)(?:\s*[(,.?]|$)/.exec(text)?.[1];
+  if (region) {
+    const inRegion = results.find((r) => r.admin1 === region || r.country === region);
+    if (inRegion) return inRegion;
+  }
+  return results[0];
+}
+
+// "at 2026-11-04 21:00 UTC" asks for one hour, not the day.
+export function hourFromText(text) {
+  const m = /\b20\d{2}-\d{2}-\d{2}[T\s]+(\d{1,2}):(\d{2})\b|\b(\d{1,2}):(\d{2})\s*(?:UTC|GMT|Z)\b/i.exec(String(text ?? ''));
+  if (!m) return null;
+  const h = Number(m[1] ?? m[3]);
+  return h >= 0 && h <= 23 ? h : null;
+}
+
+async function epaCountyAnswer(res, key, date) {
+  const row = await countyDailyAqi(key, date).catch(() => null);
+  if (!row?.found) return false;
+  const summary = `The EPA county AQI for ${row.county_name} County, ${row.state_name} (AQS state/county key ${row.state_code}${row.county_code}) on ${row.date} was ${row.aqi} (${row.category}). `
+    + `The defining pollutant was ${row.defining_parameter}, at monitor ${row.defining_site}, with ${row.sites_reporting} site${row.sites_reporting === 1 ? '' : 's'} reporting. `
+    + `${AQI_ADVICE[aqiBand(row.aqi)] ?? ''} Source: US EPA AirData daily AQI by county (AQS monitoring data).`;
+  res.json({
+    status: 'ok', verdict: 'found', found: true, summary, answer: summary, date: row.date,
+    location: `${row.county_name} County, ${row.state_name}`, aqs_key: `${row.state_code}${row.county_code}`,
+    us_aqi: row.aqi, aqi: row.aqi, category: row.category, defining_parameter: row.defining_parameter,
+    defining_site: row.defining_site, sites_reporting: row.sites_reporting,
+    method: 'EPA daily AQI by county: the highest AQI among the county monitors that day', source: 'US EPA AirData (aqs.epa.gov)',
+    confidence: 0.95, canonical: ['air-quality', `aqs-${row.state_code}${row.county_code}`, row.date].join(':'), checked_at: now(),
+  });
+  return true;
+}
+
 function placeCandidates(raw) {
   const base = stripLead(raw) || String(raw);
   const cleaned = base
@@ -106,9 +151,19 @@ function placeCandidates(raw) {
   // capitalised place after in/for/of comes first now.
   for (const m of String(raw).matchAll(/\b(?:in|for|of|at|near|around)\s+(?:the\s+)?(?:downtown\s+|central\s+|greater\s+)?([A-Z][\w.'-]*(?:,?\s+[A-Z][\w.'-]*)*)/g)) {
     const place = m[1].replace(/\s+(?:Area|Region)$/, '').trim();
-    if (/^(?:PM\d|AQI|NO2|O3|SO2|CO|US|EPA|WHO)\b/.test(place)) continue;
+    if (NOT_A_PLACE.test(place)) continue;
     out.push(place);
     if (place.includes(',')) out.push(place.split(',')[0].trim());
+  }
+  // Found live 2026-12-07: "Does Taipei on 2026-11-28 sit in Good or
+  // Moderate air?" was answered for Good, West Virginia. A capitalised word
+  // that is not question wording or an AQI band is the next best guess.
+  for (const m of String(raw).matchAll(/\b([A-Z][a-z][\w.'-]*(?:\s+[A-Z][a-z][\w.'-]*)*)/g)) {
+    const words = m[1].split(/\s+/);
+    while (words.length && QUESTION_WORDS.test(words[0])) words.shift();
+    while (words.length && QUESTION_WORDS.test(words[words.length - 1])) words.pop();
+    const place = words.join(' ');
+    if (place && !NOT_A_PLACE.test(place)) out.push(place);
   }
   out.push(base, cleaned);
   // "Los Angeles, California" -> "Los Angeles"
@@ -129,11 +184,13 @@ export const airQualityRouter = both(Router(), async (req, res) => {
   const question = get(p, ['query', 'q', 'question']) ?? '';
   const pastDate = pastDateFromText(`${question} ${get(p, ['date', 'day']) ?? ''}`);
   try {
+    const countyKey = parseCountyKey(question || raw);
+    if (countyKey && pastDate && await epaCountyAnswer(res, countyKey, pastDate)) return;
     let hit = null;
     let place = null;
-    for (const candidate of placeCandidates(raw)) {
-      const g = await getJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(candidate)}&count=1&language=en&format=json`);
-      hit = g?.results?.[0];
+    for (const candidate of placeCandidates(raw).slice(0, 8)) {
+      const g = await getJson(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(candidate)}&count=10&language=en&format=json`);
+      hit = pickHit(g?.results, raw);
       place = candidate;
       if (hit) break;
     }
@@ -150,6 +207,24 @@ export const airQualityRouter = both(Router(), async (req, res) => {
       }
       const peak = aqis.length ? Math.max(...aqis) : null;
       const band = peak != null ? aqiBand(peak) : null;
+      // Open-Meteo hourly times are UTC by default, so index = hour of day.
+      const hour = hourFromText(question);
+      const atPm25 = hour != null ? hourly.pm2_5?.[hour] : null;
+      const atAqi = hour != null ? hourly.us_aqi?.[hour] : null;
+      if (Number.isFinite(atPm25) || Number.isFinite(atAqi)) {
+        const hh = `${String(hour).padStart(2, '0')}:00 UTC`;
+        const atBand = Number.isFinite(atAqi) ? aqiBand(atAqi) : null;
+        const summary = `At ${pastDate} ${hh} in ${where}, PM2.5 was ${atPm25} ug/m3 and the US AQI was ${atAqi} (${atBand}). `
+          + `Over the whole day PM2.5 averaged ${pm25} ug/m3 and the US AQI peaked at ${peak} (${band}). `
+          + `Open-Meteo modelled hourly values (CAMS) for (${hit.latitude}, ${hit.longitude}).`;
+        return res.json({
+          status: 'ok', verdict: 'found', found: true, summary, date: pastDate, time: `${pastDate}T${String(hour).padStart(2, '0')}:00Z`, location: where,
+          latitude: hit.latitude, longitude: hit.longitude, pm2_5: atPm25, us_aqi: atAqi, category: atBand,
+          pm10: hourly.pm10?.[hour] ?? null, day_pm2_5_mean: pm25, day_us_aqi_peak: peak,
+          method: 'Open-Meteo air-quality model (CAMS), value for the named hour', source: 'Open-Meteo air quality archive',
+          confidence: 0.8, canonical: ['air-quality', hit.name.toLowerCase(), pastDate, hh].join(':'), checked_at: now(),
+        });
+      }
       const summary = `On ${pastDate} in ${where}, PM2.5 averaged ${pm25} ug/m3 over the day and PM10 ${pm10} ug/m3, with the US AQI peaking at ${peak} (${band}). `
         + `These are Open-Meteo's modelled hourly values (CAMS) for the city's coordinates (${hit.latitude}, ${hit.longitude}), not one monitoring station's measurement.`;
       return res.json({
