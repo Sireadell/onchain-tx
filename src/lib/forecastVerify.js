@@ -128,7 +128,7 @@ export function readClaims(text) {
     const idx = m.index;
     const pre = s.slice(Math.max(0, idx - 14), idx).toLowerCase();
     // Tolerances, not quantities: "within ±2 °C", "within 2.0 °C", "or 1 mm", "larger of 2 mm".
-    if (/±\s*$|within\s*$|or\s*$|allows?\s*$|by\s*$|\+\/-\s*$/.test(pre)) continue;
+    if (/±\s*$|within\s*$|\bor\s*$|allows?\s*$|\bby\s*$|\+\/-\s*$/.test(pre)) continue;
     if (/larger of|whichever|than\s*$/.test(s.slice(Math.max(0, idx - 22), idx).toLowerCase())) continue;
     const unit = m[2].toLowerCase();
     let v = Number(m[1]); let kind;

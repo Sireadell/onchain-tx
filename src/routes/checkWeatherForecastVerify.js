@@ -105,7 +105,7 @@ async function verifyClaim(text, dateStr) {
     };
   }
   if (!observed || observed.max == null) return null;
-  const f = /fahrenheit|°\s*f/i.test(text);
+  const f = /fahrenheit|°\s*f\b/i.test(text);
   const answer = `On ${dateStr} at ${placeName}, the observed daily high (TMAX) was ${fmtC(observed.max, f)}${observed.min != null ? `, the low (TMIN) ${fmtC(observed.min, f)}` : ''}${observed.precip != null ? `, and precipitation ${observed.precip} mm` : ''}. Source: ${observed.source}.`;
   return {
     ...base, answer, summary: answer, verdict: 'found', confidence: 0.9,

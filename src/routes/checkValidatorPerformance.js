@@ -29,8 +29,24 @@ async function handle(req, res) {
   const id = parseValidatorId(raw, freeTextParam(params));
   if (!id) return respondUnusableInput(res, `${quoteParam(raw)} is not a validator. Pass a validator index such as 1 or a 0x public key (96 hex characters).`);
   let v;
+  // A named epoch is read from that epoch's state when the node still holds
+  // it. Public nodes keep only recent states, so otherwise the latest
+  // finalized one answers and the reply says so.
+  const text = freeTextParam(params) ?? '';
+  const askedEpoch = /\bepoch\s*#?\s*(\d{1,9})\b/i.exec(text)?.[1] ?? null;
+  let stateUsed = 'head';
   try {
-    v = (await getJson(`${BASE}/states/head/validators/${id}`)).data;
+    if (askedEpoch) {
+      try {
+        v = (await getJson(`${BASE}/states/${Number(askedEpoch) * 32}/validators/${id}`)).data;
+        stateUsed = `epoch ${askedEpoch}`;
+      } catch {
+        v = (await getJson(`${BASE}/states/finalized/validators/${id}`)).data;
+        stateUsed = 'finalized';
+      }
+    } else {
+      v = (await getJson(`${BASE}/states/head/validators/${id}`)).data;
+    }
   } catch (err) {
     if (err.status === 404) return respondUnusableInput(res, `No Ethereum validator found for ${quoteParam(id)}.`);
     return upstreamDown(res, 'The Ethereum beacon node', err);
@@ -40,9 +56,26 @@ async function handle(req, res) {
   const slashed = Boolean(v.validator.slashed);
   const exit = v.validator.exit_epoch === FAR ? null : Number(v.validator.exit_epoch);
   const active = String(v.status).startsWith('active') && !slashed;
+  const effGwei = Number(v.validator.effective_balance);
+  const balGwei = Number(v.balance);
+  const creds = String(v.validator.withdrawal_credentials ?? '');
+  const credType = creds.slice(0, 4);
+  const credAddr = creds.length === 66 && credType !== '0x00' ? `0x${creds.slice(26)}` : null;
+  const wantsGwei = /\bgwei\b|effective balance/i.test(text);
+  let lead = '';
+  if (wantsGwei) {
+    const asked = askedEpoch && stateUsed !== `epoch ${askedEpoch}`
+      ? ` The beacon node no longer serves the state of epoch ${askedEpoch} (public nodes keep only recent states), so this is read from the latest finalized state. Effective balance only changes in whole 1 ETH steps, so it is unlikely to have differed a few days earlier.`
+      : '';
+    const claim = /\b32\s*ETH\b/i.test(text) && effGwei !== 32e9
+      ? ` It does not hold 32 ETH: it holds ${eff} ETH effective${credType === '0x02' ? ' because its 0x02 compounding withdrawal credentials allow a balance above 32 ETH up to 2048 ETH' : ''}.`
+      : '';
+    const addr = credAddr && new RegExp(credAddr.slice(2), 'i').test(text) ? ` Its withdrawal address ${credAddr} matches the one given.` : '';
+    lead = `The effective balance of validator ${v.index} is ${effGwei.toLocaleString('en-US')} gwei (${eff} ETH); its actual balance is ${balGwei.toLocaleString('en-US')} gwei.${claim}${addr}${asked} `;
+  }
   res.json({
     status: 'ok',
-    summary: `Ethereum validator ${v.index} is ${v.status}${slashed ? ' and has been SLASHED' : ' and has not been slashed'}, balance ${bal.toFixed(9)} ETH (effective ${eff} ETH), active since epoch ${v.validator.activation_epoch}${exit === null ? ', no exit scheduled' : `, exit epoch ${exit}`}.`,
+    summary: `${lead}Ethereum validator ${v.index} is ${v.status}${slashed ? ' and has been SLASHED' : ' and has not been slashed'}, balance ${bal.toFixed(9)} ETH (effective ${eff} ETH), active since epoch ${v.validator.activation_epoch}${exit === null ? ', no exit scheduled' : `, exit epoch ${exit}`}.`,
     confidence: 0.9,
     canonical: `validator-performance:${v.index}`,
     validator_index: Number(v.index),
@@ -52,6 +85,10 @@ async function handle(req, res) {
     slashed,
     balance_eth: Number(bal.toFixed(9)),
     effective_balance_eth: eff,
+    effective_balance_gwei: effGwei,
+    balance_gwei: balGwei,
+    withdrawal_credentials_type: credType,
+    state_used: stateUsed,
     activation_epoch: Number(v.validator.activation_epoch),
     exit_epoch: exit,
     source: 'Ethereum beacon node (publicnode)',
