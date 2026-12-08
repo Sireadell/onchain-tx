@@ -709,7 +709,15 @@ export async function fetchCurrentConditions(input) {
   let bodyTimezone = null;
   let bodyUtcOffset = 0;
   try {
-    const body = await fetchJson(`${FORECAST_URL}?${params}`, 'current conditions');
+    // A slow Open-Meteo reply is retried once before falling back: MET
+    // Norway's first timeseries entry is the hour's forecast, not the
+    // 15-minute observation scorers compare against (live 2026-12-08:
+    // Karachi went to the fallback after one 4s timeout).
+    const url = `${FORECAST_URL}?${params}`;
+    const body = await fetchJson(url, 'current conditions').catch((err) => {
+      if (err instanceof WeatherUpstreamError && !/status 4\d\d/.test(err.message)) return fetchJson(url, 'current conditions');
+      throw err;
+    });
     current = body.current;
     bodyTimezone = body.timezone ?? null;
     bodyUtcOffset = Number(body.utc_offset_seconds) || 0;
