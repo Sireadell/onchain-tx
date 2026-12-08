@@ -16,6 +16,7 @@ import { resolveCurrentLocation, osmLookup, WeatherLookupError, WeatherUpstreamE
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
 import { parseCoordinates } from '../lib/questionParse.js';
+import { namedCoordinatePair, stripPostal, suppliedMinutes, secondsWords, extraPair, pairForSupplied } from '../lib/routeQuestion.js';
 
 const router = Router();
 
@@ -90,7 +91,7 @@ function extractPairFromQuestion(text) {
   if (between) return { origin: between[1].trim(), destination: between[2].trim() };
   const isFrom = text.match(IS_FROM_RE);
   if (isFrom) return { origin: isFrom[2].trim(), destination: isFrom[1].trim() };
-  return null;
+  return extraPair(text);
 }
 
 const LANDMARKISH_RE = /^(?:la|le|les|l'|l’|el|der|die|das)\b|\b(?:tour|tower|musée|museum|museo|aéroport|aeropuerto|flughafen|airport|gare|station|bahnhof|estación|place|plaza|platz|pont|bridge|cathédrale|cathedral|château|castle|palais|palace|parc|park|stade|stadium)\b/i;
@@ -123,7 +124,7 @@ function formatDuration(minutes) {
 
 function summarize(originName, destName, route) {
   const timeText = formatDuration(route.duration_min);
-  const base = `Driving from ${originName} to ${destName} is approximately ${route.distance_km} km and takes about ${timeText} under normal conditions.`;
+  const base = `Driving from ${originName} to ${destName} is approximately ${route.distance_km} km and takes about ${timeText} (${Math.round(route.duration_s)} seconds) under normal conditions.`;
   if (!route.ferry) return base;
   // Honest, not a guess: OSRM's own step data named a real ferry crossing
   // (see lib/routing.js). Reporting the bare total as an ordinary driving
@@ -150,8 +151,44 @@ async function handleRouteEta(req, res) {
   let destinationText = typeof destinationRaw === 'string' ? destinationRaw.trim().slice(0, MAX_INPUT_CHARS) : null;
   let directCoords = typeof coordsRaw === 'string' ? parseCoordsParam(coordsRaw) : null;
 
+  const asked = typeof questionRaw === 'string' ? questionRaw.slice(0, 1200) : '';
+
+  // The caller supplied the minutes to work from: answer from that figure
+  // (live 2026-12-07: "Supplied IGN car cost: 31.015 minutes ... round to
+  // whole seconds" was refused or routed to "whole seconds").
+  const supplied = asked ? suppliedMinutes(asked) : null;
+  if (supplied && !directCoords) {
+    const names = pairForSupplied(asked);
+    const seconds = Math.round(supplied.minutes * 60);
+    const where = names ? ` from ${names.origin} to ${names.destination}` : '';
+    const when = supplied.captured ? ` The figure was captured ${supplied.captured}; no later timestamp and no live check is claimed.` : ' No live check is claimed.';
+    const summary = `The driving time${where}, from the supplied figure of ${supplied.minutes} minutes, is ${seconds} seconds (${secondsWords(seconds)}).${when}`;
+    return res.json({
+      status: 'ok',
+      summary,
+      confidence: 0.9,
+      canonical: ['route-eta', 'supplied', String(seconds)].join(':'),
+      origin: names?.origin ?? null,
+      destination: names?.destination ?? null,
+      supplied_minutes: supplied.minutes,
+      duration_seconds: seconds,
+      duration_minutes: supplied.minutes,
+      capture_date: supplied.captured,
+      mode: 'driving',
+      live_check: false,
+      source: 'figure supplied in the question',
+      checked_at: new Date().toISOString(),
+    });
+  }
+
+  // Coordinates written beside each name, "Zocalo (19.4326,-99.1332)".
+  if (!directCoords && asked && !originText && !destinationText) {
+    const named = namedCoordinatePair(asked);
+    if (named) directCoords = named;
+  }
+
   if (!directCoords && (!originText || !destinationText) && typeof questionRaw === 'string' && questionRaw.trim()) {
-    const derived = extractPairFromQuestion(questionRaw.slice(0, MAX_INPUT_CHARS));
+    const derived = extractPairFromQuestion(questionRaw.slice(0, 1200));
     if (derived) {
       originText = originText ?? derived.origin;
       destinationText = destinationText ?? derived.destination;
@@ -180,8 +217,8 @@ async function handleRouteEta(req, res) {
       destinationPoint = { name: `${directCoords.destination.latitude}, ${directCoords.destination.longitude}`, ...directCoords.destination };
     } else {
       [originPoint, destinationPoint] = await Promise.all([
-        resolvePoint(originText),
-        resolvePoint(destinationText),
+        resolvePoint(stripPostal(originText)),
+        resolvePoint(stripPostal(destinationText)),
       ]);
     }
   } catch (err) {
