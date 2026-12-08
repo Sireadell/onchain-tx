@@ -67,6 +67,69 @@ curl.exe "http://localhost:3000/crypto-price?symbol=BTC&query=What%20is%20the%20
 
 These answers need no keys. Blockchain lookups do. For the full version, put a free key from ankr.com in `ANKR_API_KEY` inside `.env`, then start it with `npm start`. The other keys in `.env.example` are optional. Each one switches on or improves a few more request types.
 
+## Try your own question
+
+Once it is running (step 3 above), send it anything in plain words. A real answer, copied from a run on 8 December 2026:
+
+```powershell
+curl.exe "http://localhost:3000/ssl-check?domain=example.com&query=Is%20the%20SSL%20certificate%20for%20example.com%20valid"
+```
+
+```
+status: ok
+answer: The TLS/SSL certificate configuration for example.com is valid. Certificate validity:
+currently valid, expiring in 76 days on 2027-02-22 ... Hostname verification: passes ...
+Read from a real TLS handshake performed against the host at request time.
+```
+
+Every answer has the same shape: `status`, `summary` (also copied to `answer`), `confidence`, plus fields for that request type. Leave the domain out and you get a plain explanation instead of a crash:
+
+```powershell
+curl.exe "http://localhost:3000/ssl-check"
+```
+
+```
+status: invalid_input
+answer: Insufficient information to answer. I cannot check a certificate because no domain was supplied. Pass a bare hostname such as "example.com" as the domain parameter ...
+```
+
+On Telegraph, the network sends the question to this service's address and a scorer grades the answer. You can call the same paths yourself, as above. Every path is listed in [miner.yaml](miner.yaml).
+
+## Network, costs and limits
+
+| | |
+|---|---|
+| Network | Telegraph's test network. Payments are test USDC, not real money. |
+| Price | The receipt in step 1 shows 10000 units of USDC, which is 0.01 test USDC for one request. |
+| Spending | This service never spends anything. It only answers. Telegraph handles payment before the question reaches it. |
+| Running it yourself | Free. Only the optional keys in `.env.example` are paid by whoever owns them. |
+| Private data | Keys live in `.env`, which is not committed. A chain name you supply is checked against a fixed list and never used to build a server address. |
+| Rate limits | Every path has its own rate limit. |
+
+## If something goes wrong
+
+| What you see | What to do |
+|---|---|
+| `431 Request Header Fields Too Large` | Start it with `npm start`, or add `--max-http-header-size=65536` to the node command. Telegraph sends the whole question in the address and Node's default limit is too small. |
+| Blockchain questions say a key is missing | Put a free key from ankr.com in `ANKR_API_KEY` in `.env`, then restart. |
+| First start takes a few seconds | It checks that every supported chain answers before it opens. |
+| An answer says `invalid_input` | The question was missing something it needs. The answer text says what to add. |
+
+## Links and updates
+
+| Item | Link |
+|---|---|
+| Demo video (2 minutes, TxLens running) | https://youtu.be/zKf-LmGtV-s |
+| 7 Dec 2026, post with the demo | https://x.com/Sireadell/status/2130057066547233148 |
+| 3 Dec 2026, update from my Evaluator track entry | https://x.com/Sireadell/status/2128419822950285574 |
+| 24 Nov 2026, post explaining Telegraph and my Evaluator track entry (hackathon participation disclosed) | https://x.com/Sireadell/status/2125192092896911441 |
+| My other Season II entry, adapters for the Evaluator track | https://github.com/Sireadell/telegraph-adapters |
+| Telegraph bounties repository | https://github.com/telegraphprotocol/bounties |
+
+## Short summary
+
+TxLens is one service that answers 136 kinds of live questions for apps on Telegraph, from "did this transaction go through" to "is this website safe". It is Miner track, registered as miner 6121, on the test network. What works today: it has been paid for 3,980 requests by 107 wallets (numbers above, each one checkable), and any question can be tried locally in a few minutes with no key. The next step for a developer: run step 1 to see a real paid receipt, then send TxLens a question of your own. If an answer is wrong or a request type is missing, open an issue here and I will look at it.
+
 ## The numbers
 
 These were pulled on 7 December 2026, in scoring round 138. Scores are redone every round, so your numbers will be different. The public record only keeps the latest round.
