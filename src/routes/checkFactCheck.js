@@ -9,6 +9,7 @@ import { Router } from 'express';
 import { searchWeb, hasWebSearchProvider, WebSearchError } from '../lib/webSearch.js';
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
+import { llmComplete, hasLlmProvider, frameInput, INJECTION_GUARD } from '../lib/llmComplete.js';
 
 const router = Router();
 
@@ -41,10 +42,53 @@ function hasSubstance(text) {
   return /[a-z0-9]/i.test(text) && text.replace(/[^a-z0-9]+/gi, ' ').trim().split(' ').length >= 2;
 }
 
-function bareClaim(raw) {
+// "June 2017 claim: X. Accurate?" and "Claim: X" (live 2026-12-07): the
+// dated label and the trailing "Accurate?" were checked as part of the
+// claim, and the heavy metal claim came back True against its own evidence.
+const DATED_LABEL_RE = /^\s*(?:(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+)?(?:\d{4}\s+)?claim\s*:\s*/i;
+const TRAILING_ASK_RE = /[\s.]*(?:is\s+(?:this|it|that)\s+)?(?:accurate|true|correct|right|real|legit(?:imate)?|false)\s*\?+\s*$/i;
+
+export function bareClaim(raw) {
   const text = String(raw).trim().slice(0, MAX_CLAIM_CHARS);
-  const peeled = text.replace(CLAIM_FRAMING_RE, '').replace(/^["“'‘\s]+|["”'’\s?]+$/g, '').trim();
+  const peeled = text
+    .replace(CLAIM_FRAMING_RE, '')
+    .replace(DATED_LABEL_RE, '')
+    .replace(TRAILING_ASK_RE, '')
+    .replace(/^["“'‘\s]+|["”'’\s?]+$/g, '')
+    .trim();
   return peeled || text;
+}
+
+// A second, narrow look at the search answer: the search model sometimes
+// leads with no verdict (Eiffel Tower in Berlin, live 2026-12-07, scored
+// 0.10) or with one its own evidence contradicts (heavy metal, 0.003).
+const JUDGE_PROMPT = 'You check a fact-check. You get a claim and the evidence a researcher wrote about it. '
+  + 'Reply with exactly one of these and nothing else: True, False, Mostly True, Mostly False, Misleading, Unverified. '
+  + 'Judge the claim exactly as worded: a wrong date, place, number or name makes it False even if the topic is real. '
+  + 'If the claim is a yes/no question, True means the answer is yes and False means no. '
+  + 'Use Unverified only when the evidence neither supports nor refutes the claim.' + INJECTION_GUARD;
+
+const KNOWLEDGE_PROMPT = 'Fact-check the claim. Begin with exactly one of: True, False, Mostly True, Mostly False, Misleading, Unverified, '
+  + 'followed by a period, then one or two sentences of evidence. Use Unverified for anything recent or not settled.' + INJECTION_GUARD;
+
+async function knowledgeAnswer(claim) {
+  if (!hasLlmProvider()) return null;
+  try {
+    const out = await llmComplete(KNOWLEDGE_PROMPT, frameInput(claim), { maxTokens: 160, disableSearch: true, temperature: 0.1, budgetMs: 8_000, rejectRefusal: true });
+    return out?.text ? { answer: out.text, results: [], provider: out.provider, cost_usd: 0 } : null;
+  } catch {
+    return null;
+  }
+}
+
+async function judgeVerdict(claim, evidence) {
+  if (!hasLlmProvider()) return null;
+  try {
+    const out = await llmComplete(JUDGE_PROMPT, frameInput(`Claim: ${claim}\nEvidence: ${evidence}`), { maxTokens: 8, disableSearch: true, temperature: 0, budgetMs: 6_000 });
+    return canonicalVerdict(String(out.text).match(LEADING_VERDICT_RE)?.[1] ?? '');
+  } catch {
+    return null;
+  }
 }
 
 // The instruction wraps the claim rather than the claim wrapping the
@@ -124,7 +168,12 @@ async function handleFactCheck(req, res) {
   try {
     result = await searchWeb(factCheckQuery(claim), { topic: 'general', maxResults: readMaxResults(params) });
   } catch (err) {
-    if (err instanceof WebSearchError) {
+    // Search down (live 2026-12-08: the Tavily fallback had no credit left):
+    // a settled-fact claim is still answered from the model's own knowledge
+    // rather than given up on.
+    const known = err instanceof WebSearchError ? await knowledgeAnswer(claim) : null;
+    if (known) result = known;
+    else if (err instanceof WebSearchError) {
       return res.status(502).json({
         status: 'error',
         summary: `Fact-checking sources are temporarily unavailable for ${quoteParam(rawClaim)}. Retry shortly.`,
@@ -132,7 +181,7 @@ async function handleFactCheck(req, res) {
         error: err.message,
       });
     }
-    return res.status(502).json({ status: 'error', summary: 'fact check failed', confidence: 0, error: err.message });
+    else return res.status(502).json({ status: 'error', summary: 'fact check failed', confidence: 0, error: err.message });
   }
 
   if (!result.answer) {
@@ -146,6 +195,13 @@ async function handleFactCheck(req, res) {
   const leading = result.answer.match(LEADING_VERDICT_RE);
   let verdict = leading ? canonicalVerdict(leading[1]) : null;
   let summary = result.answer;
+  const judged = await judgeVerdict(claim, result.answer);
+  if (judged && judged !== verdict) {
+    // The judge read the evidence; its word replaces a missing or
+    // contradicted lead, and the evidence sentences stay as they were.
+    summary = `${judged}. ${leading ? result.answer.slice(leading[0].length).replace(/^[\s.:,-]+/, '') : result.answer}`;
+    verdict = judged;
+  }
   if (!verdict) {
     const anywhere = result.answer.match(ANY_VERDICT_RE);
     verdict = anywhere ? canonicalVerdict(anywhere[1]) : null;

@@ -150,3 +150,10 @@ test('fact-check: an oversized claim is capped before it reaches the provider', 
   assert.equal(res.status, 200);
   assert.ok(calls[0].body.query.length < 2700, String(calls[0].body.query.length));
 });
+
+test('bareClaim drops a dated "claim:" label and a trailing "Accurate?"', async () => {
+  const { bareClaim } = await import('./checkFactCheck.js');
+  assert.equal(bareClaim("June 2017 claim: Heavy Metal music was developed in the early 1980's. Accurate?"), "Heavy Metal music was developed in the early 1980's");
+  assert.equal(bareClaim('Claim: Stephen Colbert is banned from CBS.'), 'Stephen Colbert is banned from CBS.');
+  assert.equal(bareClaim('Is this claim true? "The Eiffel Tower is located in Berlin."'), 'The Eiffel Tower is located in Berlin.');
+});
