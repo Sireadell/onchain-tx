@@ -7,14 +7,16 @@ const SAMPLE_CSV = [
   '2,"ACME EXPORTS LTD","entity","CUBA","-0-","-0-","-0-","-0-","-0-","-0-","-0-","-0-"',
 ].join('\n');
 
-function stubOfac(t, { delayMs = 0, status = 200, body = SAMPLE_CSV } = {}) {
+function stubOfac(t, { delayMs = 0, status = 200, body = SAMPLE_CSV, sideFiles = {} } = {}) {
   __resetSanctionsCacheForTesting();
   const original = globalThis.fetch;
   let calls = 0;
   globalThis.fetch = async (url, init) => {
-    if (String(url).startsWith('https://www.treasury.gov')) {
-      calls += 1;
+    const str = String(url);
+    if (str.startsWith('https://www.treasury.gov')) {
+      if (str.endsWith('/sdn.csv')) calls += 1;
       if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
+      if (!str.endsWith('/sdn.csv')) return new Response(sideFiles[str.split('/').pop()] ?? '', { status: 200 });
       return new Response(body, { status, headers: { 'Content-Type': 'text/csv' } });
     }
     return original(url, init);

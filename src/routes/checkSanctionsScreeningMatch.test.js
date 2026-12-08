@@ -29,14 +29,24 @@ const SAMPLE_CSV = [
   '3,"SMITH, Robert","individual","SDNTK","-0-","-0-","-0-","-0-","-0-","-0-","-0-","-0-"',
 ].join('\n');
 
-function stubOfac(t, { status = 200, body = SAMPLE_CSV } = {}) {
+const SAMPLE_ALT = '6826,1,"aka","GALAPAGOS SOCIEDAD ANONIMA",-0- ';
+// The overflow file continues a remark mid-address, as the real one does.
+const SAMPLE_COMMENTS = '6826,"Ce5D75026204aC29C34bEA98905D4C949F2736e."';
+
+const SANCTIONS_CSV_EXTRA = [
+  '6826,"GALAPAGOS S.A",-0- ,"SDNT] [CYBER4",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,"NIT # 800183712-2 (Colombia); Digital Currency Address - ETH 0x7"',
+  '38666,"MILCHAKOV, Alexey Yurevich","individual","RUSSIA-EO14024",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,"DOB 30 Apr 1991"',
+].join('\n');
+
+function stubOfac(t, { status = 200, body = SAMPLE_CSV, sideFiles = {} } = {}) {
   __resetSanctionsCacheForTesting();
   const original = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (url, init) => {
     const str = String(url);
     if (str.startsWith('https://www.treasury.gov')) {
-      calls.push(str);
+      if (str.endsWith('/sdn.csv')) calls.push(str);
+      if (!str.endsWith('/sdn.csv')) return new Response(sideFiles[str.split('/').pop()] ?? '', { status: 200 });
       return new Response(body, { status, headers: { 'Content-Type': 'text/csv' } });
     }
     return original(url, init);
@@ -133,4 +143,62 @@ test('SANCTIONS_SCREENING_MATCH POST works the same as GET', async (t) => {
   });
   const json = await res.json();
   assert.equal(json.matched, true);
+});
+
+
+// Real scorer questions (Render log, 2026-12-08): each one names a listed
+// party inside a long sentence, and each used to come back "No match"
+// because the whole sentence was screened as if it were the name.
+const LISTED = {
+  body: `${SAMPLE_CSV}\n${SANCTIONS_CSV_EXTRA}`,
+  sideFiles: { 'alt.csv': SAMPLE_ALT, 'sdn_comments.csv': SAMPLE_COMMENTS },
+};
+
+async function ask(base, q, key = 'query') {
+  return (await fetch(`${base}/sanctions-screening?${key}=${encodeURIComponent(q)}`)).json();
+}
+
+test('SANCTIONS_SCREENING_MATCH screens the quoted name, not the whole question', async (t) => {
+  const base = startServer(t);
+  stubOfac(t, LISTED);
+  const json = await ask(base, "Legal team request: confirm whether 'MILCHAKOV, Alexey Yurevich' is a designated party on the OFAC SDN list or the UN Security Council consolidated list.");
+  assert.equal(json.query, 'MILCHAKOV, Alexey Yurevich');
+  assert.equal(json.on_sdn_list, true);
+  assert.equal(json.ofac_id, '38666');
+  assert.match(json.summary, /^Yes\./);
+  assert.match(json.summary, /RUSSIA-EO14024/);
+});
+
+test('SANCTIONS_SCREENING_MATCH reports every program code of a double-quoted entity', async (t) => {
+  const base = startServer(t);
+  stubOfac(t, LISTED);
+  const json = await ask(base, 'Does a search for "GALAPAGOS S.A" lead to an entity entry on the dated SDN list? Give the boolean and a compact entry containing official name, OFAC identifier and complete program codes, with source attribution.');
+  assert.equal(json.official_name, 'GALAPAGOS S.A');
+  assert.deepEqual(json.programs, ['SDNT', 'CYBER4']);
+  assert.match(json.summary, /OFAC ID \(ent_num\): 6826/);
+});
+
+test('SANCTIONS_SCREENING_MATCH matches an a.k.a. alias from alt.csv', async (t) => {
+  const base = startServer(t);
+  stubOfac(t, LISTED);
+  const json = await ask(base, 'Galapagos Sociedad Anonima', 'name');
+  assert.equal(json.on_sdn_list, true);
+  assert.equal(json.official_name, 'GALAPAGOS S.A');
+});
+
+test('SANCTIONS_SCREENING_MATCH finds a wallet split across sdn.csv and the remarks overflow', async (t) => {
+  const base = startServer(t);
+  stubOfac(t, LISTED);
+  const json = await ask(base, 'Ship chartering desk, pre-fixture checks. What does a sanctions screen return for the payout wallet 0x7ce5d75026204ac29c34bea98905d4c949f2736e?');
+  assert.equal(json.matched, true);
+  assert.equal(json.official_name, 'GALAPAGOS S.A');
+  assert.match(json.summary, /^Yes\. The ETH address 0x7Ce5D75026204aC29C34bEA98905D4C949F2736e/);
+});
+
+test('SANCTIONS_SCREENING_MATCH says No for an unlisted wallet', async (t) => {
+  const base = startServer(t);
+  stubOfac(t, LISTED);
+  const json = await ask(base, 'Screen wallet 0x0000000000000000000000000000000000000001');
+  assert.equal(json.matched, false);
+  assert.match(json.summary, /^No\./);
 });

@@ -12,6 +12,11 @@
 // because a caller rarely types a name exactly as OFAC's all-caps CSV does.
 
 const SDN_CSV_URL = 'https://www.treasury.gov/ofac/downloads/sdn.csv';
+// Alias names (a.k.a.) and the overflow of long remarks live in two smaller
+// side files keyed by the same ent_num. Remarks are cut mid-word into the
+// comments file, which is where most digital currency addresses end up.
+const ALT_CSV_URL = 'https://www.treasury.gov/ofac/downloads/alt.csv';
+const COMMENTS_CSV_URL = 'https://www.treasury.gov/ofac/downloads/sdn_comments.csv';
 // Measured live 2026-09-17: this government server's response time for the
 // same 5.7 MB file ranged from about 5s to 41s across repeated requests, and
 // once even outlasted a 35s client-side abort entirely (the slow leg is the
@@ -21,6 +26,10 @@ const SDN_CSV_URL = 'https://www.treasury.gov/ofac/downloads/sdn.csv';
 // bounds the worst case for the very first request a fresh process ever
 // makes, before any cache exists to fall back on.
 const REQUEST_TIMEOUT_MS = Number(process.env.SANCTIONS_TIMEOUT_MS) || 10_000;
+// Background and startup downloads have no caller waiting on them, so they
+// may take as long as the government server needs.
+const BACKGROUND_TIMEOUT_MS = Number(process.env.SANCTIONS_BACKGROUND_TIMEOUT_MS) || 60_000;
+const PREFETCH_RETRY_MS = 30_000;
 const CACHE_TTL_MS = Number(process.env.SANCTIONS_LIST_CACHE_TTL_MS) || 6 * 60 * 60 * 1000;
 
 export const OFAC_ATTRIBUTION = 'Screened against the US Treasury OFAC Specially Designated Nationals (SDN) list, a public US government dataset.';
@@ -92,44 +101,83 @@ function cleanField(value) {
   return v === '-0-' ? '' : v;
 }
 
-async function fetchSdnList() {
+async function fetchCsv(url, label, timeoutMs) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res;
   try {
-    res = await fetch(SDN_CSV_URL, { signal: controller.signal, redirect: 'follow' });
+    res = await fetch(url, { signal: controller.signal, redirect: 'follow' });
+    if (!res.ok) throw new SanctionsUpstreamError(`${label} request returned HTTP ${res.status}`);
+    return await res.text();
   } catch (err) {
-    if (err.name === 'AbortError') throw new SanctionsUpstreamError(`OFAC SDN list request timed out after ${REQUEST_TIMEOUT_MS}ms`);
-    throw new SanctionsUpstreamError(`OFAC SDN list request failed: ${err.message}`);
+    if (err instanceof SanctionsUpstreamError) throw err;
+    if (err.name === 'AbortError') throw new SanctionsUpstreamError(`${label} request timed out after ${timeoutMs}ms`);
+    throw new SanctionsUpstreamError(`${label} request failed: ${err.message}`);
   } finally {
     clearTimeout(timer);
   }
-  if (!res.ok) throw new SanctionsUpstreamError(`OFAC SDN list request returned HTTP ${res.status}`);
-  const text = await res.text();
-  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+}
+
+function csvRows(text) {
+  return text.split(/\r?\n/).filter((l) => l.trim()).map(parseCsvLine);
+}
+
+// "SDGT] [IRGC" is how the CSV writes several programs in one field.
+export function splitPrograms(program) {
+  return String(program ?? '').split(/\]\s*\[/).map((p) => p.replace(/[[\]]/g, '').trim()).filter(Boolean);
+}
+
+const ADDRESS_RE = /Digital Currency Address - ([A-Z0-9]+) ([A-Za-z0-9]{20,})/g;
+
+async function fetchSdnList(timeoutMs = REQUEST_TIMEOUT_MS) {
+  const [sdnText, altText, commentsText] = await Promise.all([
+    fetchCsv(SDN_CSV_URL, 'OFAC SDN list', timeoutMs),
+    // The side files only add aliases and addresses; the main list still
+    // answers if either of them is slow or down.
+    fetchCsv(ALT_CSV_URL, 'OFAC alias list', timeoutMs).catch(() => ''),
+    fetchCsv(COMMENTS_CSV_URL, 'OFAC remarks overflow', timeoutMs).catch(() => ''),
+  ]);
   const entries = [];
-  for (const line of lines) {
-    const fields = parseCsvLine(line);
+  const byNum = new Map();
+  for (const fields of csvRows(sdnText)) {
     if (fields.length < 4) continue;
     const name = cleanField(fields[1]);
     if (!name) continue;
-    entries.push({
+    const entry = {
       ent_num: cleanField(fields[0]),
       name,
       normalized: normalizeName(name),
       type: cleanField(fields[2]),
       program: cleanField(fields[3]),
+      programs: splitPrograms(cleanField(fields[3])),
       title: cleanField(fields[4]),
       remarks: cleanField(fields[11]),
-    });
+      aliases: [],
+      addresses: [],
+    };
+    entries.push(entry);
+    byNum.set(entry.ent_num, entry);
   }
   if (!entries.length) throw new SanctionsUpstreamError('OFAC SDN list returned no parseable rows');
+  for (const fields of csvRows(altText)) {
+    const entry = byNum.get(cleanField(fields[0]));
+    const alias = cleanField(fields[3]);
+    if (entry && alias) entry.aliases.push({ name: alias, normalized: normalizeName(alias) });
+  }
+  for (const fields of csvRows(commentsText)) {
+    const entry = byNum.get(cleanField(fields[0]));
+    // The overflow continues the remark exactly where sdn.csv cut it.
+    if (entry) entry.remarks += cleanField(fields[1]);
+  }
+  for (const entry of entries) {
+    for (const m of entry.remarks.matchAll(ADDRESS_RE)) entry.addresses.push({ currency: m[1], address: m[2] });
+  }
   return entries;
 }
 
 function refreshInBackground() {
   if (inflight) return;
-  inflight = fetchSdnList()
+  inflight = fetchSdnList(BACKGROUND_TIMEOUT_MS)
     .then((entries) => {
       cachedEntries = entries;
       cachedAt = Date.now();
@@ -176,11 +224,26 @@ export async function getSdnList() {
 
 // Called once at server startup (src/index.js) so the cache is warm before
 // any real question arrives, the same instinct as the chain-reachability
-// probes already run at startup. Errors are swallowed: a failed warm-up
-// just means the first real request pays the cold-start cost instead,
-// exactly as it would have without this call.
+// probes already run at startup. It allows the slow government server up to
+// a minute, and a failed warm-up retries on a timer instead of waiting for
+// a real question to pay the cold-start cost.
 export function prefetchSdnList() {
-  getSdnList().catch(() => {});
+  if (cachedEntries || inflight) return;
+  inflight = fetchSdnList(BACKGROUND_TIMEOUT_MS)
+    .then((entries) => {
+      cachedEntries = entries;
+      cachedAt = Date.now();
+      return entries;
+    })
+    .catch((err) => {
+      // Keep trying until one download lands, so the list is warm before
+      // the scorer's question arrives instead of after it.
+      console.error('sanctions list prefetch failed, retrying:', err.message);
+      setTimeout(prefetchSdnList, PREFETCH_RETRY_MS).unref();
+      throw err;
+    })
+    .finally(() => { inflight = null; });
+  inflight.catch(() => {});
 }
 
 // Token-overlap similarity: fraction of the query's significant words that
@@ -239,26 +302,59 @@ const MAX_MATCHES = 5;
 // Screens `name` against the cached OFAC SDN list. Returns
 // { matches: [...], total_records } sorted best-match first. An empty
 // `matches` array is a genuine "not found" answer, not an error.
+function publicMatch(entry, score, matchedAlias) {
+  return {
+    name: entry.name,
+    ent_num: entry.ent_num,
+    type: entry.type || null,
+    program: entry.program || null,
+    programs: entry.programs,
+    title: entry.title || null,
+    remarks: entry.remarks ? entry.remarks.slice(0, 400) : null,
+    matched_alias: matchedAlias || null,
+    match_score: Number(score.toFixed(2)),
+  };
+}
+
+// Screens `name` against the cached OFAC SDN list, primary names and a.k.a.
+// aliases. Returns { matches: [...], total_records } sorted best-match
+// first. An empty `matches` array is a genuine "not found" answer.
 export async function screenName(name) {
   const trimmed = String(name ?? '').trim();
   if (!trimmed) throw new SanctionsUpstreamError('no name supplied to screen');
   const entries = await getSdnList();
   const queryNormalized = normalizeName(trimmed);
-  const scored = entries
-    .map((e) => ({ entry: e, score: nameSimilarity(queryNormalized, e.normalized) }))
-    .filter((s) => s.score >= MATCH_THRESHOLD)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, MAX_MATCHES);
+  const scored = [];
+  for (const e of entries) {
+    let best = nameSimilarity(queryNormalized, e.normalized);
+    let alias = null;
+    if (best < 1) {
+      for (const a of e.aliases ?? []) {
+        const s = nameSimilarity(queryNormalized, a.normalized);
+        if (s > best) { best = s; alias = a.name; }
+      }
+    }
+    if (best >= MATCH_THRESHOLD) scored.push({ entry: e, score: best, alias });
+  }
+  scored.sort((a, b) => b.score - a.score);
   return {
-    matches: scored.map(({ entry, score }) => ({
-      name: entry.name,
-      ent_num: entry.ent_num,
-      type: entry.type || null,
-      program: entry.program || null,
-      title: entry.title || null,
-      remarks: entry.remarks || null,
-      match_score: Number(score.toFixed(2)),
-    })),
+    matches: scored.slice(0, MAX_MATCHES).map(({ entry, score, alias }) => publicMatch(entry, score, alias)),
     total_records: entries.length,
   };
+}
+
+// Screens a digital currency address. Ethereum style addresses compare case
+// insensitive (checksum casing is cosmetic); others compare exactly.
+export async function screenAddress(address) {
+  const trimmed = String(address ?? '').trim();
+  if (!trimmed) throw new SanctionsUpstreamError('no address supplied to screen');
+  const entries = await getSdnList();
+  const hex = /^0x[0-9a-f]{40}$/i.test(trimmed);
+  const same = (a) => (hex ? a.toLowerCase() === trimmed.toLowerCase() : a === trimmed);
+  const matches = [];
+  for (const e of entries) {
+    const hit = (e.addresses ?? []).find((a) => same(a.address));
+    if (hit) matches.push({ ...publicMatch(e, 1, null), currency: hit.currency, address: hit.address });
+  }
+  return { matches, total_records: entries.length };
 }
