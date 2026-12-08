@@ -132,14 +132,14 @@ TxLens is one service that answers 136 kinds of live questions for apps on Teleg
 
 ## The numbers
 
-These were pulled on 7 December 2026, in scoring round 138. Scores are redone every round, so your numbers will be different. The public record only keeps the latest round.
+The first four rows were pulled on 8 December 2026, in scoring round 143. The last row covers rounds 1 to 138. Scores are redone every round, so your numbers will be different. The public record only keeps the latest round.
 
 | Number | How to check |
 |---|---|
-| 5,670 requests served | Step 2 above, first line. It only goes up. |
-| 52 request types scored | Step 2 above, count the rows in the table |
-| First place on 10 types in round 138 | Step 2 above, second line. This moves every round. |
-| Average score 0.624 | Average the score column from step 2. Among the 5 miners scored on 20 or more types, that was the highest. |
+| 5,869 requests served | Step 2 above, first line. It only goes up. |
+| 131 request types scored | Step 2 above, count the rows in the table |
+| First place on 23 types in round 143 | Step 2 above, second line. This moves every round. |
+| Average score 0.570 | Average the score column from step 2. |
 | 3,980 paid requests from 107 wallets, rounds 1 to 138 | Run the count below. It reads 138 rounds and takes a few minutes. |
 
 ```powershell
@@ -181,7 +181,7 @@ Acceptor is our own app. It made 29 paid requests to TxLens between 27 November 
 ## What this is not
 
 - **Not good at everything.** In round 133, eight request types scored 0.00 (speech to text, warehouse stock, code patch checks, some travel and shipping checks, and SLA compliance). They scored above zero by round 137, but scores move every round and some types will dip again.
-- **Not first on most types.** It led on 10 of the 52 types it was scored on in round 138. One round earlier, it was not the highest on average among miners that cover 20 or more types.
+- **Not first on most types.** It led on 23 of the 131 types it was scored on in round 143.
 - **Not a fixed rank.** Ranks are redone every round. A type it leads today can drop tomorrow without any change on our side.
 - **Not proof of ranked routing.** The records don't show whether a request reached TxLens through Telegraph's ranking or was sent to it directly, so I don't claim either.
 - **Not all outside use.** Our own app Acceptor made 29 of the paid requests. It's named above and left out of any claim.
