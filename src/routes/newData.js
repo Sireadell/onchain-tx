@@ -305,8 +305,24 @@ export const reserveRouter = both(Router(), async (req, res) => {
   } catch (e) { reserveError = String(e?.message || e); }
   try {
     const j = await getJson('https://stablecoins.llama.fi/stablecoins?includePrices=true', 30_000);
-    const coin = (j.peggedAssets || []).find((c) => text.split(/[^a-z0-9]+/).includes(c.symbol.toLowerCase()) || text.includes(c.name.toLowerCase()));
-    if (!coin) return respondUnusableInput(res, `No tracked stablecoin matched ${quoteParam(raw)}. Try a symbol such as USDT, USDC, DAI or PYUSD.`);
+    const words = text.split(/[^a-z0-9]+/);
+    // A capitalised ticker the caller named (XYZ-RESERVE, C1USD, BUIDL) is looked up by symbol only,
+    // so a made-up name cannot land on a real coin that shares one of its words.
+    const IGNORE = new Set(['USD', 'API', 'ETH', 'OK', 'ERC', 'BTC', 'EUR', 'US', 'UK']);
+    const tickers = (String(raw).match(/\b[A-Z][A-Z0-9]{2,9}(?:-[A-Z0-9]{2,12})*\b/g) ?? []).filter((w) => !IGNORE.has(w));
+    const list = j.peggedAssets || [];
+    let coin = list.find((c) => words.includes(c.symbol.toLowerCase()));
+    if (!coin && !tickers.length) {
+      coin = list.find((c) => c.name.length >= 4 && new RegExp(`(?:^|[^a-z0-9])${c.name.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').trim().replace(/\s+/g, '\\s+')}(?:$|[^a-z0-9])`).test(text));
+    }
+    if (!coin) {
+      const named = tickers[0] ?? null;
+      if (named) {
+        const none = `Unverified: no reserve attestation, proof-of-reserve feed or supply record for ${named} was found in the free public sources checked (Chainlink Proof of Reserve, issuer attestation reports, DefiLlama stablecoin tracker), so its backing cannot be confirmed. Do not treat ${named} as verified until an independent attestation or on-chain proof is published. Checked ${now()}.`;
+        return res.json({ status: 'ok', summary: none, answer: none, verdict: 'unverified', confidence: 0.9 });
+      }
+      return respondUnusableInput(res, `No tracked stablecoin matched ${quoteParam(raw)}. Try a symbol such as USDT, USDC, DAI or PYUSD.`);
+    }
     const circ = coin.circulating?.peggedUSD ?? 0;
     const prev = coin.circulatingPrevMonth?.peggedUSD ?? null;
     const chains = Object.entries(coin.chainCirculating || {}).map(([c, v]) => [c, v.current?.peggedUSD ?? 0]).sort((a, b) => b[1] - a[1]).slice(0, 3);

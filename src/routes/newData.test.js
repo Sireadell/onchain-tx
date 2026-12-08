@@ -73,3 +73,10 @@ test('asset reserve: an asset with no reserve source says unverified and gives s
   assert.equal(b.verdict, 'unverified');
   assert.equal(b.peg_status, 'On peg');
 });
+
+test('asset reserve: a made-up token is answered as unverified, never matched to a real coin', async (t) => {
+  t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ peggedAssets: [{ name: 'Reserve', symbol: 'RSV', price: 1, circulating: { peggedUSD: 1e5 }, chainCirculating: {} }, { name: 'R', symbol: 'R', price: 1, circulating: { peggedUSD: 1e7 }, chainCirculating: {} }] })));
+  const b = await callReserve('Check reserve attestation for an unverified synthetic token XYZ-RESERVE with zero live audit feed or on-chain proof.');
+  assert.match(b.summary, /^Unverified: .*XYZ-RESERVE/);
+  assert.doesNotMatch(b.summary, /RSV|in circulation/);
+});
