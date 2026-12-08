@@ -14,13 +14,17 @@ import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
 import { searchWeb } from '../lib/webSearch.js';
 import { citationsFrom } from './checkQuestionAnswering.js';
+import { looksLikeWdiQuestion, findCountry, indicatorFromText, yearFromText, wdiValue, formatUsdLarge, prefetchWorldBankCountries } from '../lib/worldBankData.js';
+import { getCoinPaprikaMarket } from '../lib/coinPaprikaApi.js';
 
 const router = Router();
+if (!process.env.NODE_TEST_CONTEXT) prefetchWorldBankCountries();
 
 const COMPANY_PARAM_KEYS = ['company', 'company_name', 'ticker', 'symbol', 'name', 'entity', 'issuer'];
 const METRIC_PARAM_KEYS = ['metric', 'field', 'item', 'measure', 'statistic', 'indicator', 'data_point'];
 const FREE_TEXT_KEYS = ['query', 'q', 'question', 'text', 'input', 'search'];
-const MAX_INPUT_CHARS = 400;
+// Scored WDI questions run past 400 characters and name the country last.
+const MAX_INPUT_CHARS = 1200;
 const SNAPSHOT = ['revenue', 'net_income', 'total_assets', 'equity'];
 
 const periodWords = (m, period) => {
@@ -58,6 +62,111 @@ async function webAnswer(res, question, why) {
   return true;
 }
 
+// A World Bank WDI series for one country and year (live 2026-12-08:
+// Romania, Russia and Canada end-2022 market capitalisation were answered
+// with an SEC filing of an unrelated "WDI" fund).
+async function wdiAnswer(res, question) {
+  let country;
+  let found;
+  const code = indicatorFromText(question);
+  const year = yearFromText(question);
+  try {
+    country = await findCountry(question);
+    if (!country || !code) return false;
+    found = await wdiValue(country.iso3, code, year);
+  } catch {
+    return false;
+  }
+  if (!found) return false;
+  if (!found.found) {
+    res.json({
+      status: 'not_found',
+      found: false,
+      summary: `The World Bank WDI has no value for ${country.name}, series ${code} (${found.indicator}), for ${year ?? 'any recent year'}.`,
+      confidence: 0.6,
+      series: code,
+      country: country.name,
+      year,
+      source: 'World Bank World Development Indicators (api.worldbank.org)',
+    });
+    return true;
+  }
+  const usd = /current US\$/.test(found.indicator);
+  const pct = /% of GDP|(%)/.test(found.indicator);
+  const shown = usd ? `${formatUsdLarge(found.value)} (${Math.round(found.value).toLocaleString('en-US')} US dollars)` : pct ? `${Number(found.value.toFixed(2))}%${/of GDP/.test(found.indicator) ? ' of GDP' : ''}` : `${found.value}`;
+  const summary = `${found.country}: ${found.indicator} for ${found.year} was ${shown}. `
+    + `Source: World Bank World Development Indicators, series ${found.code}${/^CM\.MKT/.test(found.code) ? ' (data from the World Federation of Exchanges)' : ''}, database last updated ${found.lastUpdated}.`;
+  res.json({
+    status: 'ok',
+    found: true,
+    summary,
+    confidence: 0.92,
+    canonical: ['financial-data', 'wdi', found.iso3, found.code, found.year].join(':'),
+    country: found.country,
+    iso3: found.iso3,
+    series: found.code,
+    indicator: found.indicator,
+    year: found.year,
+    value: found.value,
+    unit: usd ? 'USD' : null,
+    source: 'World Bank World Development Indicators (api.worldbank.org)',
+    last_updated: found.lastUpdated,
+    checked_at: new Date().toISOString(),
+  });
+  return true;
+}
+
+const COIN_MARKET_WORDS = /\b(market\s*cap(?:itali[sz]ation)?|24[-\s]?h(?:our)?\s+(?:trading\s+)?volume|trading\s+volume|circulating\s+supply|total\s+supply|max(?:imum)?\s+supply|fully\s+diluted|price)\b/i;
+
+const usdShort = (v) => (v == null ? 'not reported' : v >= 1e9 ? `$${(v / 1e9).toFixed(2)} billion` : v >= 1e6 ? `$${(v / 1e6).toFixed(2)} million` : `$${v.toLocaleString('en-US', { maximumFractionDigits: 2 })}`);
+const supplyWords = (v) => (v == null ? 'not reported' : v >= 1e12 ? `${(v / 1e12).toFixed(2)} trillion` : v >= 1e9 ? `${(v / 1e9).toFixed(2)} billion` : v >= 1e6 ? `${(v / 1e6).toFixed(2)} million` : v.toLocaleString('en-US'));
+
+// Live coin market figures (live 2026-12-08: "market capitalization, 24-hour
+// volume and circulating supply for Ondo Finance (ONDO)" was answered with
+// Finance of America's 10-K, and PEPE's supply came back 1,000 times low).
+async function coinMarketAnswer(res, question) {
+  if (!COIN_MARKET_WORDS.test(question)) return false;
+  const symbol = /\(\s*\$?([A-Za-z0-9]{2,10})\s*\)/.exec(question)?.[1];
+  const cryptoWords = CRYPTO_QUESTION.test(question);
+  if (!symbol && !cryptoWords) return false;
+  let m = null;
+  try {
+    m = await getCoinPaprikaMarket(symbol ?? question);
+  } catch {
+    return false;
+  }
+  // A stock ticker in brackets ("Apple (AAPL)") can also name an obscure
+  // token; only a ranked coin, or a question that says it is crypto, counts.
+  if (!m || (!cryptoWords && !(m.rank && m.rank <= 500))) return false;
+  const sym = m.symbol;
+  const summary = `${m.name} (${sym}), live from CoinPaprika as of ${m.lastUpdated ?? new Date().toISOString()}: `
+    + `market capitalization ${usdShort(m.marketCapUsd)}, 24-hour trading volume ${usdShort(m.volume24hUsd)}, `
+    + `circulating supply ${supplyWords(m.circulatingSupply)} ${sym}`
+    + `${m.totalSupply ? ` (total supply ${supplyWords(m.totalSupply)}${m.maxSupply ? `, max supply ${supplyWords(m.maxSupply)}` : ''})` : ''}, `
+    + `price $${m.priceUsd < 0.01 ? m.priceUsd.toPrecision(4) : m.priceUsd.toFixed(4)}${m.change24hPct != null ? ` (${m.change24hPct >= 0 ? '+' : ''}${m.change24hPct.toFixed(2)}% in 24 hours)` : ''}. Market cap rank ${m.rank}.`;
+  res.json({
+    status: 'ok',
+    found: true,
+    summary,
+    confidence: 0.9,
+    canonical: ['financial-data', 'coin', m.id].join(':'),
+    asset: m.name,
+    symbol: sym,
+    market_cap_usd: m.marketCapUsd,
+    volume_24h_usd: m.volume24hUsd,
+    circulating_supply: m.circulatingSupply,
+    total_supply: m.totalSupply,
+    max_supply: m.maxSupply,
+    price_usd: m.priceUsd,
+    change_24h_pct: m.change24hPct,
+    rank: m.rank,
+    as_of: m.lastUpdated,
+    source: 'CoinPaprika (api.coinpaprika.com)',
+    checked_at: new Date().toISOString(),
+  });
+  return true;
+}
+
 async function handleFinancialData(req, res) {
   const params = (req.method === 'GET' ? req.query : req.body) ?? {};
   const slice = (v) => (typeof v === 'string' ? v.slice(0, MAX_INPUT_CHARS) : v);
@@ -73,6 +182,8 @@ async function handleFinancialData(req, res) {
   }
 
   const question = String(freeText ?? '');
+  if (!companyRaw && looksLikeWdiQuestion(question) && await wdiAnswer(res, question)) return;
+  if (!companyRaw && await coinMarketAnswer(res, question)) return;
   if (!companyRaw && CRYPTO_QUESTION.test(question)) {
     if (await webAnswer(res, question, 'This is a crypto market question that company SEC filings do not cover,')) return;
     // A company name search would only find an unrelated filer here.

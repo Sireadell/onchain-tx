@@ -177,3 +177,32 @@ export async function getCoinPaprikaPrice(coinId) {
   priceCache.set(coinId, { value, storedAt: Date.now() });
   return value;
 }
+
+// Full market snapshot for one coin, resolved from a ticker symbol or name
+// the same way prices are. FINANCIAL_DATA asks for "market capitalization,
+// 24-hour volume, and circulating supply for Ondo Finance (ONDO)", which a
+// price alone does not answer. Returns null when no exact asset matches.
+export async function getCoinPaprikaMarket(query) {
+  const entry = await resolveCoinId(String(query));
+  if (!entry) return null;
+  const t = await fetchJsonWithRetry(`https://api.coinpaprika.com/v1/tickers/${entry.id}`);
+  const usd = t?.quotes?.USD;
+  if (!usd || typeof usd.price !== 'number') return null;
+  const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  return {
+    id: t.id,
+    name: t.name,
+    symbol: t.symbol,
+    rank: t.rank ?? entry.rank ?? null,
+    priceUsd: usd.price,
+    marketCapUsd: num(usd.market_cap),
+    volume24hUsd: num(usd.volume_24h),
+    // The tickers feed carries no circulating supply; market cap is price
+    // times circulating supply, so dividing gives it back.
+    circulatingSupply: num(t.circulating_supply) ?? (num(usd.market_cap) && usd.price > 0 ? Math.round(usd.market_cap / usd.price) : null),
+    totalSupply: num(t.total_supply),
+    maxSupply: num(t.max_supply) || null,
+    change24hPct: num(usd.percent_change_24h),
+    lastUpdated: t.last_updated ?? null,
+  };
+}

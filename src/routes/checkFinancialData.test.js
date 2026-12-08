@@ -231,3 +231,67 @@ test('a year that is not a period is not read as one', () => {
   assert.equal(resolveTarget('Apple revenue from the 10-K filed in 2024'), null);
   assert.deepEqual(resolveTarget('Apple revenue in 2023'), { year: 2023, quarter: null, fiscal: false });
 });
+
+// Live scorer questions, 2026-12-08: World Bank WDI country series and coin
+// market figures, both answered from an unrelated SEC filer before.
+function stubWorldBankAndCoins(t) {
+  const original = globalThis.fetch;
+  const json = (body) => new Response(JSON.stringify(body), { status: 200 });
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.includes('api.worldbank.org/v2/country?')) {
+      return json([{}, [
+        { id: 'ROU', name: 'Romania', region: { id: 'ECS' } },
+        { id: 'CAN', name: 'Canada', region: { id: 'NAC' } },
+        { id: 'RUS', name: 'Russian Federation', region: { id: 'ECS' } },
+        { id: 'EUU', name: 'European Union', region: { id: 'NA' } },
+      ]]);
+    }
+    const wb = /country\/(\w+)\/indicator\/([\w.]+)\?(?:.*date=(\d{4}))?/.exec(u);
+    if (wb) {
+      const values = { 'ROU:CM.MKT.LCAP.CD': 28983930000, 'RUS:CM.MKT.LCAP.CD': 530104330000, 'CAN:CM.MKT.LCAP.CD': 2760871360000 };
+      const v = values[`${wb[1]}:${wb[2]}`];
+      return json([{ lastupdated: '2026-11-11' }, [{ indicator: { id: wb[2], value: 'Market capitalization of listed domestic companies (current US$)' }, country: { value: wb[1] === 'RUS' ? 'Russian Federation' : wb[1] }, countryiso3code: wb[1], date: wb[3], value: v ?? null }]]);
+    }
+    if (u.includes('api.coinpaprika.com/v1/search')) {
+      return json({ currencies: [{ id: 'ondo-ondo', name: 'Ondo', symbol: 'ONDO', rank: 59, is_active: true }] });
+    }
+    if (u.includes('api.coinpaprika.com/v1/tickers/ondo-ondo')) {
+      return json({ id: 'ondo-ondo', name: 'Ondo', symbol: 'ONDO', rank: 59, total_supply: 1e10, max_supply: 1e10, last_updated: '2026-12-08T13:25:05Z', quotes: { USD: { price: 0.25, market_cap: 1.1e9, volume_24h: 28e6, percent_change_24h: -0.5 } } });
+    }
+    return original(url, init);
+  };
+  t.after(() => { globalThis.fetch = original; });
+}
+
+test('FINANCIAL_DATA answers a WDI market capitalisation question from the World Bank', async (t) => {
+  const base = startServer(t);
+  stubSec(t);
+  stubWorldBankAndCoins(t);
+  const json = await get(base, { query: 'What was the aggregate market capitalisation of listed domestic companies in Romania at the end of 2022, in current USD? Return the national aggregate in current USD, not the percent-of-GDP series. Read edition 202607 (2026 Jul) of WDI rather than the latest database.' });
+  assert.equal(json.status, 'ok');
+  assert.equal(json.series, 'CM.MKT.LCAP.CD');
+  assert.equal(json.year, '2022');
+  assert.equal(json.value, 28983930000);
+  assert.match(json.summary, /US\$28\.98 billion/);
+});
+
+test('FINANCIAL_DATA reads the country named last in a long WDI question', async (t) => {
+  const base = startServer(t);
+  stubSec(t);
+  stubWorldBankAndCoins(t);
+  const json = await get(base, { query: "Use the WDI July 2026 archive edition (version 202607). I want the World Bank/WFE reported total, excluding the categories that this series excludes. Help me reconcile a year-end market statistics entry in our risk report. Find the reported market-cap total for Canada's domestic listed companies at the close of 2022, in dollars." });
+  assert.equal(json.iso3, 'CAN');
+  assert.equal(json.value, 2760871360000);
+});
+
+test('FINANCIAL_DATA answers coin market cap, volume and circulating supply', async (t) => {
+  const base = startServer(t);
+  stubSec(t);
+  stubWorldBankAndCoins(t);
+  const json = await get(base, { query: 'What is the current market capitalization, 24-hour volume, and circulating supply for Ondo Finance (ONDO)?' });
+  assert.equal(json.symbol, 'ONDO');
+  assert.equal(json.market_cap_usd, 1.1e9);
+  assert.equal(json.circulating_supply, 4.4e9);
+  assert.match(json.summary, /circulating supply 4\.40 billion ONDO/);
+});
