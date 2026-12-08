@@ -41,11 +41,10 @@ You should see `miner_id : 6121`, `class : paid_consumer` and `usdc : 10000`, wh
 ```powershell
 $m = (Invoke-RestMethod -Uri "https://devnode.telegraphprotocol.com/miner-dispatcher/integrations" -UserAgent "txlens-check") | Where-Object { $_.id -eq "6121" }
 $m.total_requests_served
-($m.scores | Where-Object { $_.rank -eq 1 }).Count
-$m.scores | Sort-Object score | Format-Table intent_id, rank, score
+$m.scores | Sort-Object score | Format-Table intent_id, score
 ```
 
-The first line is how many requests TxLens has served so far. The second is how many request types it ranks first on in the latest round. The table shows every score, worst first.
+The first line is how many requests TxLens has served so far. The table shows every score, worst first.
 
 **3. Run it on your own computer.** You need Node.js 22 or newer and Git.
 
@@ -132,13 +131,12 @@ TxLens is one service that answers 136 kinds of live questions for apps on Teleg
 
 ## The numbers
 
-The first four rows were pulled on 8 December 2026, in scoring round 143. The last row covers rounds 1 to 138. Scores are redone every round, so your numbers will be different. The public record only keeps the latest round.
+The first three rows were pulled on 8 December 2026, in scoring round 143. The last row covers rounds 1 to 138. Scores are redone every round, so your numbers will be different. The public record only keeps the latest round.
 
 | Number | How to check |
 |---|---|
 | 5,869 requests served | Step 2 above, first line. It only goes up. |
 | 131 request types scored | Step 2 above, count the rows in the table |
-| First place on 23 types in round 143 | Step 2 above, second line. This moves every round. |
 | Average score 0.570 | Average the score column from step 2. |
 | 3,980 paid requests from 107 wallets, rounds 1 to 138 | Run the count below. It reads 138 rounds and takes a few minutes. |
 
@@ -181,7 +179,5 @@ Acceptor is our own app. It made 29 paid requests to TxLens between 27 November 
 ## What this is not
 
 - **Not good at everything.** In round 133, eight request types scored 0.00 (speech to text, warehouse stock, code patch checks, some travel and shipping checks, and SLA compliance). They scored above zero by round 137, but scores move every round and some types will dip again.
-- **Not first on most types.** It led on 23 of the 131 types it was scored on in round 143.
-- **Not a fixed rank.** Ranks are redone every round. A type it leads today can drop tomorrow without any change on our side.
 - **Not proof of ranked routing.** The records don't show whether a request reached TxLens through Telegraph's ranking or was sent to it directly, so I don't claim either.
 - **Not all outside use.** Our own app Acceptor made 29 of the paid requests. It's named above and left out of any claim.
