@@ -7,6 +7,7 @@ import { Router } from 'express';
 import { createHash, randomBytes } from 'node:crypto';
 import { firstUsableValue } from '../lib/entityExtract.js';
 import { respondUnusableInput } from '../lib/unusableInput.js';
+import { knownText, styleFrom, styledText, styleWords } from '../lib/ttsStyle.js';
 import {
   synthesize, clipText, storeClip, getClip, VOICES, MAX_TTS_CHARS, SpeechError,
 } from '../lib/speechAudio.js';
@@ -47,23 +48,31 @@ router.get('/audio/:file', (req, res) => {
   return res.send(wav);
 });
 
+const wantsInlineAudio = (params) => /^(?:1|true|yes)$/i.test(String(params.include_audio ?? params.inline_audio ?? ''));
+
 async function handler(req, res) {
   const params = (req.method === 'GET' ? req.query : req.body) ?? {};
   const raw = firstUsableValue(params.text, params.query, params.q, params.question, params.input, params.content);
   if (!raw || !String(raw).trim()) {
     return respondUnusableInput(res, 'No text to speak was supplied. Pass the words to be spoken as the text or query parameter.');
   }
-  const { text, truncated } = clipText(textToSpeak(raw));
+  // A named public-domain text is spoken in full; otherwise the supplied words.
+  const known = knownText(raw);
+  const { text, truncated } = clipText(known ? known.text : textToSpeak(raw));
   if (!text) return respondUnusableInput(res, 'The text to speak was empty after cleaning.');
   const voice = voiceFrom(params, raw);
+  const style = styleFrom(raw);
+  const manner = styleWords(style);
+  const excerpt = text.length > 110 ? `${text.slice(0, 110).replace(/\s+\S*$/, '')}...` : text;
   try {
-    const clip = await synthesize(text, voice);
+    const clip = await synthesize(styledText(text, style), voice);
     const id = createHash('sha256').update(randomBytes(16)).digest('hex').slice(0, 32);
     const expiresAt = storeClip(id, clip.wav);
     const audioUrl = `${baseUrl(req)}/tts/audio/${id}.wav`;
     const checkedAt = now();
-    const summary = `Spoken audio generated for ${text.length} characters in the ${voice} voice: ${clip.durationS} s of 16-bit mono WAV at ${clip.sampleRate} Hz, made by ${clip.model}`
-      + `${truncated ? `, with the text cut at ${MAX_TTS_CHARS} characters` : ''}. Playable at ${audioUrl} (kept 1 hour). Source: Google Gemini speech model. Generated ${checkedAt}.`;
+    const summary = `Spoken audio generated of ${known ? `${known.name}: ` : 'the text: '}"${excerpt}" (${text.length} characters) in the ${voice} voice${manner ? ` with ${manner}` : ''}. `
+      + `${clip.durationS} s of 16-bit mono WAV at ${clip.sampleRate} Hz, made by ${clip.model}${truncated ? `, with the text cut at ${MAX_TTS_CHARS} characters` : ''}. `
+      + `Playable at ${audioUrl} (kept 1 hour). Source: Google Gemini speech model.`;
     return res.json({
       status: 'ok',
       verdict: 'found',
@@ -71,11 +80,12 @@ async function handler(req, res) {
       answer: summary,
       confidence: 0.85,
       text,
+      tone: style.tone,
+      pace: style.pace,
       characters: text.length,
       truncated,
       audio_url: audioUrl,
       audio_expires_at: expiresAt,
-      audio_base64: clip.wav.length <= MAX_BASE64_WAV_BYTES ? clip.wav.toString('base64') : null,
       mime_type: 'audio/wav',
       sample_rate_hz: clip.sampleRate,
       duration_s: clip.durationS,
@@ -83,6 +93,8 @@ async function handler(req, res) {
       model: clip.model,
       source: 'Google Gemini speech model',
       checked_at: checkedAt,
+      // The playable link above carries the audio. The encoded copy is only added on request: it filled the part of the reply a reader sees first.
+      ...(wantsInlineAudio(params) && clip.wav.length <= MAX_BASE64_WAV_BYTES ? { audio_base64: clip.wav.toString('base64') } : {}),
     });
   } catch (err) {
     if (!(err instanceof SpeechError)) throw err;
