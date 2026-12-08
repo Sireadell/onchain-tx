@@ -61,7 +61,7 @@ function countChain(leaf) {
 // validFrom, validTo, daysUntilExpiry } for a domain, or throws
 // SslConnectionError if the TLS handshake itself can't complete (domain
 // doesn't resolve, port 443 closed, connection timeout).
-export function checkSslCertificate(domain) {
+function checkSslCertificateOnce(domain) {
   return new Promise((resolve, reject) => {
     let settled = false;
     const socket = tls.connect(
@@ -142,4 +142,23 @@ export function checkSslCertificate(domain) {
       reject(new SslConnectionError(`TLS connection to '${domain}' timed out after ${CALL_TIMEOUT_MS}ms`));
     });
   });
+}
+
+// Some hosts drop a handshake now and then (live 2026-12-08:
+// self-signed.badssl.com reset or timed out on one attempt and answered on
+// the next), so a failed connection is retried before the host is called
+// unreachable. A name that does not resolve is final on the first try.
+const ATTEMPTS = 3;
+
+export async function checkSslCertificate(domain) {
+  let lastErr;
+  for (let i = 0; i < ATTEMPTS; i += 1) {
+    try {
+      return await checkSslCertificateOnce(domain);
+    } catch (err) {
+      lastErr = err;
+      if (!(err instanceof SslConnectionError) || /ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(err.message)) throw err;
+    }
+  }
+  throw lastErr;
 }
