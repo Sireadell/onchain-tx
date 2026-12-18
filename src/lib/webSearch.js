@@ -430,7 +430,9 @@ export async function searchWeb(query, options = {}) {
   // With Tavily plus Groq and/or Gemini configured, an answer must be agreed by
   // at least two voters. Disagreement is reported, not guessed. If too few
   // voters answered, the older best-effort chain below still runs.
-  if (consensusConfigured()) {
+  // News questions skip the model vote: the voters have no news behind them and
+  // answered with encyclopedia sentences, which hid Serper's live results.
+  if (topic !== 'news' && consensusConfigured()) {
     const outcome = await consensusSearch(query, { topic, maxResults, budgetMs: remainingMs({ deadline }, 15_000), tavily: callTavily }).catch(() => null);
     if (outcome?.status === 'consensus') {
       // The voters are models with no pages behind them, so attach real
