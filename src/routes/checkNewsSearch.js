@@ -111,7 +111,7 @@ function titleMatches(words, title) {
 
 // Orders the articles by how well their headlines fit the question (feed
 // order breaks ties) and says whether the best one is a real match: two key
-// words, or half of them. Without the match ordering the feed's own ranking
+// words, or 60% of them. Without the match ordering the feed's own ranking
 // led with unrelated stories on niche questions.
 function rankByMatch(query, found) {
   const words = keywords(cleanNewsQuery(query));
@@ -119,7 +119,7 @@ function rankByMatch(query, found) {
   const scored = found.map((a, i) => ({ a, i, n: titleMatches(words, a.title) }));
   scored.sort((x, y) => y.n - x.n || x.i - y.i);
   const best = scored[0]?.n ?? 0;
-  return { ranked: scored.map((s) => s.a), good: best >= 2 || best >= words.length / 2 };
+  return { ranked: scored.map((s) => s.a), good: best >= Math.min(words.length, Math.max(2, Math.ceil(words.length * 0.6))) };
 }
 
 function articlesAnswer(query, found, ai) {
