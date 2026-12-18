@@ -315,7 +315,8 @@ async function callSerper(query, options) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.budgetMs);
   try {
-    const res = await postSerper({ q: query, num: Math.min(Math.max(options.maxResults || 5, 3), 10) }, controller.signal);
+    const asked = options.plainQuery || query;
+    const res = await postSerper({ q: asked, num: Math.min(Math.max(options.maxResults || 5, 3), 10) }, controller.signal);
     if (!res.ok) {
       if (res.status === 400) throw new WebSearchError('the serper key has no credit left');
       if (res.status === 401 || res.status === 403) throw new WebSearchError('serper rejected our key');
@@ -335,7 +336,7 @@ async function callSerper(query, options) {
     const boxText = box && (box.answer || box.snippet || box.title);
     const answer = (typeof boxText === 'string' && boxText.trim())
       ? stripAnswerMarkup(boxText)
-      : composeFromResults(query, results);
+      : composeFromResults(asked, results);
     return { answer, results, provider: 'serper', cost_usd: null };
   } catch (err) {
     if (err instanceof WebSearchError) throw err;
@@ -485,7 +486,7 @@ export async function searchWeb(query, options = {}) {
     let outcome;
     attempted = true;
     try {
-      outcome = await providers[i](query, { topic, maxResults, budgetMs });
+      outcome = await providers[i](query, { topic, maxResults, budgetMs, plainQuery: options.plainQuery });
     } catch (err) {
       // One provider being down is not an outage while another can still
       // answer, so the failure is held and the chain continues. Only the

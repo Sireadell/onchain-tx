@@ -209,7 +209,7 @@ async function handleNewsSearch(req, res) {
 
   let result;
   try {
-    result = await searchWeb(newsQuery(query, { window, country, language }), { topic: 'news', maxResults });
+    result = await searchWeb(newsQuery(query, { window, country, language }), { topic: 'news', maxResults, plainQuery: cleanNewsQuery(query) });
   } catch (err) {
     if (articles.length) return res.json(articlesAnswer(query, articles, null));
     if (err instanceof WebSearchError) {
