@@ -82,7 +82,7 @@ const ANSWER_STYLE = 'You are answering a factual question for an automated syst
 export class WebSearchError extends Error {}
 
 export function hasWebSearchProvider() {
-  return Boolean(process.env.PERPLEXITY_API_KEY || process.env.TAVILY_API_KEY || process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY);
+  return Boolean(process.env.PERPLEXITY_API_KEY || process.env.TAVILY_API_KEY || process.env.SERPER_API_KEY || process.env.GROQ_API_KEY || process.env.GEMINI_API_KEY);
 }
 
 // Whatever is left of the shared budget, capped so the first provider
@@ -286,6 +286,66 @@ async function callTavily(query, options) {
 }
 
 
+// Serper returns Google results. It is the third search provider, tried only
+// when Perplexity and Tavily have both failed. SERPER_API_KEY may hold several
+// keys separated by commas; a key that is out of credit (400) or refused
+// (401/403) is set aside for a while and the next key answers.
+const SERPER_URL = 'https://google.serper.dev/search';
+const SERPER_KEY_REST_MS = 6 * 60 * 60 * 1000;
+const serperResting = new Map();
+
+async function postSerper(body, signal) {
+  const keys = String(process.env.SERPER_API_KEY || '').split(',').map((k) => k.trim()).filter(Boolean);
+  const live = keys.filter((k) => (serperResting.get(k) ?? 0) <= Date.now());
+  let res = null;
+  for (const key of live.length ? live : keys) {
+    res = await fetch(SERPER_URL, {
+      method: 'POST',
+      signal,
+      headers: { 'X-API-KEY': key, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (res.status !== 400 && res.status !== 401 && res.status !== 403) return res;
+    serperResting.set(key, Date.now() + SERPER_KEY_REST_MS);
+  }
+  return res;
+}
+
+async function callSerper(query, options) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.budgetMs);
+  try {
+    const res = await postSerper({ q: query, num: Math.min(Math.max(options.maxResults || 5, 3), 10) }, controller.signal);
+    if (!res.ok) {
+      if (res.status === 400) throw new WebSearchError('the serper key has no credit left');
+      if (res.status === 401 || res.status === 403) throw new WebSearchError('serper rejected our key');
+      if (res.status === 429) throw new WebSearchError('serper is rate limiting us');
+      throw new WebSearchError(`serper request failed with status ${res.status}`);
+    }
+    const body = await res.json();
+    const results = (body?.organic ?? []).map((r) => ({
+      title: r.title ?? null,
+      url: r.link ?? null,
+      snippet: typeof r.snippet === 'string' ? r.snippet : '',
+      score: null,
+      published: r.date ?? null,
+    }));
+    // Google's own answer box, when it has one, is the best written sentence.
+    const box = body?.answerBox;
+    const boxText = box && (box.answer || box.snippet || box.title);
+    const answer = (typeof boxText === 'string' && boxText.trim())
+      ? stripAnswerMarkup(boxText)
+      : composeFromResults(query, results);
+    return { answer, results, provider: 'serper', cost_usd: null };
+  } catch (err) {
+    if (err instanceof WebSearchError) throw err;
+    if (err.name === 'AbortError') throw new WebSearchError('serper did not respond in time');
+    throw new WebSearchError(err.message);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 // Keyless last resort. Perplexity and Tavily both run on paid plans that can
 // run dry (both did, 2026-11), and the model-only vote has no sources, so a
 // search with no paid provider left used to answer with an unsourced guess or
@@ -407,6 +467,7 @@ export async function searchWeb(query, options = {}) {
   const providers = [];
   if (process.env.PERPLEXITY_API_KEY && !providerDisabled('perplexity')) providers.push(callPerplexity);
   if (process.env.TAVILY_API_KEY) providers.push(callTavily);
+  if (process.env.SERPER_API_KEY) providers.push(callSerper);
   if (!providers.length) throw new WebSearchError('no search provider is configured');
 
   let lastError = null;
