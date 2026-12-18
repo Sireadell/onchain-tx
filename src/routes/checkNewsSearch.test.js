@@ -234,7 +234,7 @@ test('news-search: Bing results are merged with Google and duplicates dropped', 
   assert.ok(body.sources.some((s) => s.url === 'https://example.com/new'));
 });
 
-test('news-search: the story called "the latest" is the newest one, not the first ranked', async (t) => {
+test('news-search: when the question asks for the latest, the lead story is the newest one, not the first ranked', async (t) => {
   withKey(t);
   const original = globalThis.fetch;
   const older = '<rss><channel><item><title>Fed holds rates - WSJ</title><link>https://news.google.com/c1</link><pubDate>Thu, 12 Nov 2026 10:00:00 GMT</pubDate><source url="https://wsj.com">WSJ</source></item></channel></rss>';
@@ -251,4 +251,23 @@ test('news-search: the story called "the latest" is the newest one, not the firs
   assert.equal(body.status, 'ok');
   assert.equal(body.headline, body.articles[0].title);
   assert.ok(Number(body.articles[0].published_unix) >= Number(body.articles[body.articles.length - 1].published_unix));
+});
+
+test('news-search: a plain topic keeps the relevance order of the feeds instead of leading with the newest story', async (t) => {
+  withKey(t);
+  const original = globalThis.fetch;
+  const onTopic = '<rss><channel><item><title>National Public Data breach explained - Wired</title><link>https://news.google.com/c1</link><pubDate>Thu, 12 Nov 2026 10:00:00 GMT</pubDate><source url="https://wired.com">Wired</source></item></channel></rss>';
+  const newerOffTopic = '<rss><channel><item><title>AT&T pays $59 million to settle lawsuits - Reuters</title><link>https://www.bing.com/c2</link><pubDate>Wed, 18 Dec 2026 10:00:00 GMT</pubDate><source url="https://reuters.com">Reuters</source></item></channel></rss>';
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith('https://news.google.com')) return new Response(onTopic, { status: 200 });
+    if (String(url).startsWith('https://www.bing.com')) return new Response(newerOffTopic, { status: 200 });
+    if (String(url).startsWith('https://api.tavily.com')) throw new Error('paid search must not run');
+    return original(url, init);
+  };
+  t.after(() => { globalThis.fetch = original; });
+  const base = startServer(t);
+  const body = await (await fetch(`${base}/news-search?query=National+Public+Data+breach`)).json();
+  assert.equal(body.status, 'ok');
+  assert.match(body.articles[0].title, /National Public Data/);
+  assert.match(body.summary, /top reported story/);
 });

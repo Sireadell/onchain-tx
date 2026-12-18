@@ -91,12 +91,17 @@ function shortBrief(text) {
 }
 
 function articlesAnswer(query, found, ai) {
-  // The two feeds are interleaved by their own ranking, so the first article
-  // is often not the newest. The answer calls it "the latest", so it must be.
-  const articles = [...found].sort((a, b) => (Number(b.published_unix) || 0) - (Number(a.published_unix) || 0));
+  // The feeds rank by relevance, and that order is kept: sorting everything by
+  // date led an answer about one data breach with an unrelated, newer story,
+  // which the live scorer rated near zero. Newest first applies only when the
+  // question itself asks for the latest news.
+  const wantsLatest = /(latest|newest|most recent|breaking|today|just (?:in|announced)|right now|this (?:week|morning))/i.test(String(query));
+  const articles = wantsLatest
+    ? [...found].sort((a, b) => (Number(b.published_unix) || 0) - (Number(a.published_unix) || 0))
+    : [...found];
   const top = articles[0];
   const topic = cleanNewsQuery(query).length > 80 ? 'this topic' : `"${cleanNewsQuery(query)}"`;
-  const lead = ai?.answer ? ai.answer.trim() : `The latest reported story on ${topic} is ${describe(top)}.`;
+  const lead = ai?.answer ? ai.answer.trim() : `${wantsLatest ? 'The latest reported story' : 'The top reported story'} on ${topic} is ${describe(top)}.`;
   const list = articles.slice(0, 4).map((a, i) => `${i + 1}. ${articleLine(a)}`).join(' ');
   return {
     summary: `${lead} Articles: ${list}`,
