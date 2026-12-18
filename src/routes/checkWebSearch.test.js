@@ -20,12 +20,13 @@ function startServer(t) {
 // none of them should leave one behind for the rest of the suite. Each test
 // states exactly which providers are configured, because which one answers
 // depends entirely on that.
-function withKeys(t, { perplexity = null, tavily = null } = {}) {
+function withKeys(t, { perplexity = null, tavily = null, serper = null } = {}) {
   const previous = {
     PERPLEXITY_API_KEY: process.env.PERPLEXITY_API_KEY,
     TAVILY_API_KEY: process.env.TAVILY_API_KEY,
+    SERPER_API_KEY: process.env.SERPER_API_KEY,
   };
-  const applied = { PERPLEXITY_API_KEY: perplexity, TAVILY_API_KEY: tavily };
+  const applied = { PERPLEXITY_API_KEY: perplexity, TAVILY_API_KEY: tavily, SERPER_API_KEY: serper };
   for (const [name, value] of Object.entries(applied)) {
     if (value) process.env[name] = value;
     else delete process.env[name];
@@ -285,7 +286,7 @@ test('web-search: perplexity is asked for plain prose, which is what the engine 
   assert.equal(calls[0].body.input[0].content, 'test');
 });
 
-test('web-search: perplexity leads and tavily is not called when it answers', async (t) => {
+test('web-search: tavily leads and perplexity is not called when it answers', async (t) => {
   withKeys(t, { perplexity: 'pplx-test-key', tavily: 'tvly-test-key' });
   const calls = stubUpstream(t, {
     [PPLX]: () => ({ body: PERPLEXITY_OK }),
@@ -294,22 +295,22 @@ test('web-search: perplexity leads and tavily is not called when it answers', as
   const base = startServer(t);
   const body = await (await fetch(`${base}/web-search?query=test`)).json();
 
-  assert.equal(body.provider, 'perplexity');
-  assert.equal(calls.length, 1, 'tavily was called even though perplexity answered');
+  assert.equal(body.provider, 'tavily');
+  assert.equal(calls.length, 1, 'perplexity was called even though tavily answered');
 });
 
-test('web-search: tavily picks up the question when perplexity fails', async (t) => {
+test('web-search: perplexity picks up the question when tavily fails', async (t) => {
   withKeys(t, { perplexity: 'pplx-test-key', tavily: 'tvly-test-key' });
   const calls = stubUpstream(t, {
-    [PPLX]: () => ({ body: { error: 'boom' }, status: 500 }),
-    [TVLY]: () => ({ body: TAVILY_OK }),
+    [PPLX]: () => ({ body: PERPLEXITY_OK }),
+    [TVLY]: () => ({ body: { error: 'boom' }, status: 500 }),
   });
   const base = startServer(t);
   const res = await fetch(`${base}/web-search?query=test`);
   const body = await res.json();
 
   assert.equal(res.status, 200);
-  assert.equal(body.provider, 'tavily');
+  assert.equal(body.provider, 'perplexity');
   assert.equal(calls.length, 2);
 });
 
@@ -323,7 +324,7 @@ test('web-search: both providers failing is a real failure, not a fake answer', 
   const res = await fetch(`${base}/web-search?query=test`);
 
   assert.equal(res.status, 502);
-  assert.match((await res.json()).error, /tavily/);
+  assert.match((await res.json()).error, /perplexity/);
 });
 
 test('web-search: a perplexity answer with no sources is still returned', async (t) => {

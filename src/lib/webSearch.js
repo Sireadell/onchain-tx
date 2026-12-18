@@ -462,12 +462,13 @@ export async function searchWeb(query, options = {}) {
     }
   }
 
-  // Perplexity leads because it writes the answer sentence the engine
-  // actually grades. Tavily follows as the free safety net.
+  // Serper leads while Perplexity and Tavily are out of credit (both ran dry,
+  // 2026-12). Tavily follows, then Perplexity, which writes the best answer
+  // sentence but is the one currently refusing.
   const providers = [];
-  if (process.env.PERPLEXITY_API_KEY && !providerDisabled('perplexity')) providers.push(callPerplexity);
-  if (process.env.TAVILY_API_KEY) providers.push(callTavily);
   if (process.env.SERPER_API_KEY) providers.push(callSerper);
+  if (process.env.TAVILY_API_KEY) providers.push(callTavily);
+  if (process.env.PERPLEXITY_API_KEY && !providerDisabled('perplexity')) providers.push(callPerplexity);
   if (!providers.length) throw new WebSearchError('no search provider is configured');
 
   let lastError = null;
