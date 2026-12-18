@@ -90,6 +90,38 @@ function shortBrief(text) {
   return t.length <= 80 ? t : `${t.slice(0, 77).trimEnd()}...`;
 }
 
+const STOP_WORDS = new Set((
+  'the a an and or of in on at to for from by with about into over after before between during is are was were be been '
+  + 'has have had will would can could should may might do does did what which who whom whose when where why how this that '
+  + 'these those it its as not no yes any all some more most latest newest recent recently news story stories report '
+  + 'reports reported update updates today yet now new current currently there their them they than then also'
+).split(/\s+/));
+
+function keywords(query) {
+  const words = String(query).toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  return [...new Set(words.filter((w) => !STOP_WORDS.has(w) && (w.length >= 3 || /\d/.test(w))))];
+}
+
+// How many of the question's key words a headline carries. A long word also
+// matches on its first five letters, so "upgrade" finds "upgraded".
+function titleMatches(words, title) {
+  const t = String(title).toLowerCase();
+  return words.filter((w) => t.includes(w.length >= 7 ? w.slice(0, 5) : w)).length;
+}
+
+// Orders the articles by how well their headlines fit the question (feed
+// order breaks ties) and says whether the best one is a real match: two key
+// words, or half of them. Without the match ordering the feed's own ranking
+// led with unrelated stories on niche questions.
+function rankByMatch(query, found) {
+  const words = keywords(cleanNewsQuery(query));
+  if (!words.length) return { ranked: [...found], good: true };
+  const scored = found.map((a, i) => ({ a, i, n: titleMatches(words, a.title) }));
+  scored.sort((x, y) => y.n - x.n || x.i - y.i);
+  const best = scored[0]?.n ?? 0;
+  return { ranked: scored.map((s) => s.a), good: best >= 2 || best >= words.length / 2 };
+}
+
 function articlesAnswer(query, found, ai) {
   // The feeds rank by relevance, and that order is kept: sorting everything by
   // date led an answer about one data breach with an unrelated, newer story,
@@ -98,7 +130,7 @@ function articlesAnswer(query, found, ai) {
   const wantsLatest = /(latest|newest|most recent|breaking|today|just (?:in|announced)|right now|this (?:week|morning))/i.test(String(query));
   const articles = wantsLatest
     ? [...found].sort((a, b) => (Number(b.published_unix) || 0) - (Number(a.published_unix) || 0))
-    : [...found];
+    : rankByMatch(query, found).ranked;
   const top = articles[0];
   const topic = cleanNewsQuery(query).length > 80 ? 'this topic' : `"${cleanNewsQuery(query)}"`;
   const lead = ai?.answer ? ai.answer.trim() : `${wantsLatest ? 'The latest reported story' : 'The top reported story'} on ${topic} is ${describe(top)}.`;
@@ -169,12 +201,17 @@ async function handleNewsSearch(req, res) {
   // the answer is built from them straight away and the slow paid AI search
   // is not waited on.
   const articles = await searchNews(query, { recentDays, limit: Math.max(maxResults, 5) });
-  if (articles.length) return res.json(articlesAnswer(query, articles, null));
+  // Headlines that do not fit the question (a date-ranged or niche question
+  // the feeds answer with unrelated stories) go to web search first; the
+  // articles are kept as the answer if web search finds nothing.
+  const feedFits = articles.length > 0 && rankByMatch(query, articles).good;
+  if (feedFits) return res.json(articlesAnswer(query, articles, null));
 
   let result;
   try {
     result = await searchWeb(newsQuery(query, { window, country, language }), { topic: 'news', maxResults });
   } catch (err) {
+    if (articles.length) return res.json(articlesAnswer(query, articles, null));
     if (err instanceof WebSearchError) {
       return res.status(502).json({
         status: 'error',
@@ -189,6 +226,7 @@ async function handleNewsSearch(req, res) {
   // Never refuse a well-formed query and never publish an answer with no
   // sources: say plainly that nothing was found.
   if (!result.answer || !result.results?.length) {
+    if (articles.length) return res.json(articlesAnswer(query, articles, null));
     const days = recentDays;
     const subject = topicQuery.length > 80 ? 'this topic' : topicQuery;
     const summary = `No article about ${subject} was published in the last ${days} days in the feeds read at request time (Google News, Bing News, ${result.provider ?? 'web search'}).`;

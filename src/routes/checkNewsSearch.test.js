@@ -271,3 +271,64 @@ test('news-search: a plain topic keeps the relevance order of the feeds instead 
   assert.match(body.articles[0].title, /National Public Data/);
   assert.match(body.summary, /top reported story/);
 });
+
+test('news-search: when no feed headline fits the question, web search answers it', async (t) => {
+  withKey(t);
+  const original = globalThis.fetch;
+  const offTopic = '<rss><channel><item><title>Local council approves new bus lanes - BBC</title><link>https://news.google.com/d1</link><pubDate>Wed, 18 Dec 2026 10:00:00 GMT</pubDate><source url="https://bbc.com">BBC</source></item></channel></rss>';
+  let tavilyCalls = 0;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.startsWith('https://news.google.com')) return new Response(offTopic, { status: 200 });
+    if (u.startsWith('https://www.bing.com')) return new Response('<rss><channel></channel></rss>', { status: 200 });
+    if (u.startsWith('https://api.tavily.com')) {
+      tavilyCalls += 1;
+      return new Response(JSON.stringify({ answer: 'The Dencun upgrade went live on 13 March 2024 and introduced EIP-4844 blobs.', results: [{ title: 'Dencun is live', url: 'https://example.com/dencun', content: 'Ethereum Dencun.', score: 0.9 }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return original(url, init);
+  };
+  t.after(() => { globalThis.fetch = original; });
+  const base = startServer(t);
+  const body = await (await fetch(`${base}/news-search?query=${encodeURIComponent('Ethereum Dencun EIP-4844 blob upgrade')}`)).json();
+  assert.equal(body.status, 'ok');
+  assert.equal(tavilyCalls, 1);
+  assert.match(body.summary, /Dencun upgrade went live/);
+});
+
+test('news-search: when no feed headline fits and web search finds nothing, the feed articles are still returned', async (t) => {
+  withKey(t);
+  const original = globalThis.fetch;
+  const offTopic = '<rss><channel><item><title>Local council approves new bus lanes - BBC</title><link>https://news.google.com/d1</link><pubDate>Wed, 18 Dec 2026 10:00:00 GMT</pubDate><source url="https://bbc.com">BBC</source></item></channel></rss>';
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.startsWith('https://news.google.com')) return new Response(offTopic, { status: 200 });
+    if (u.startsWith('https://www.bing.com')) return new Response('<rss><channel></channel></rss>', { status: 200 });
+    if (u.startsWith('https://api.tavily.com')) return new Response('{}', { status: 500 });
+    return original(url, init);
+  };
+  t.after(() => { globalThis.fetch = original; });
+  const base = startServer(t);
+  const body = await (await fetch(`${base}/news-search?query=${encodeURIComponent('Synthetix V3 perpetuals multi-collateral')}`)).json();
+  assert.equal(body.status, 'ok');
+  assert.equal(body.articles.length, 1);
+});
+
+test('news-search: the headline that fits the question best leads, not the first one the feed lists', async (t) => {
+  withKey(t);
+  const original = globalThis.fetch;
+  const feed = '<rss><channel>'
+    + '<item><title>Markets close mixed - CNBC</title><link>https://news.google.com/e1</link><pubDate>Wed, 18 Dec 2026 10:00:00 GMT</pubDate><source url="https://cnbc.com">CNBC</source></item>'
+    + '<item><title>China central bank digital currency pilot expands - Reuters</title><link>https://news.google.com/e2</link><pubDate>Tue, 17 Dec 2026 10:00:00 GMT</pubDate><source url="https://reuters.com">Reuters</source></item>'
+    + '</channel></rss>';
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    if (u.startsWith('https://news.google.com')) return new Response(feed, { status: 200 });
+    if (u.startsWith('https://www.bing.com')) return new Response('<rss><channel></channel></rss>', { status: 200 });
+    if (u.startsWith('https://api.tavily.com')) throw new Error('paid search must not run');
+    return original(url, init);
+  };
+  t.after(() => { globalThis.fetch = original; });
+  const base = startServer(t);
+  const body = await (await fetch(`${base}/news-search?query=${encodeURIComponent('China central bank digital currency')}`)).json();
+  assert.match(body.articles[0].title, /central bank digital currency/);
+});
