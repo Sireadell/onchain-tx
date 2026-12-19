@@ -5,6 +5,7 @@
 // reach.
 
 import { Router } from 'express';
+import { lookupGithubCi } from '../lib/githubChecks.js';
 import { makeLlmIntentRouter, collectInput } from '../lib/llmIntentRoute.js';
 import { assessTravel } from '../lib/faaStatus.js';
 import { lookupFlight } from '../lib/flightLookup.js';
@@ -458,7 +459,7 @@ function publicRecordRouter({ canonical, judgeRouter, lookup }) {
       ...facts,
       answered_from: 'public_registry',
       confidence: verdict === 'Verified' ? 0.95 : 0.85,
-      canonical: [canonical, facts.invoice_id ?? facts.po_number, verdict.toLowerCase()].join(':'),
+      canonical: [canonical, facts.record_id ?? facts.invoice_id ?? facts.po_number, verdict.toLowerCase()].join(':'),
       checked_at: new Date().toISOString(),
     });
   });
@@ -529,7 +530,7 @@ export const fareRuleRouter = judge({
   emptyHint: 'I cannot verify a fare rule because no fare or carrier was supplied. Pass it as the fare or query parameter.',
 });
 
-export const codePatchRouter = judge({
+const codePatchJudge = judge({
   intent: 'CODE_PATCH_VERIFY', canonical: 'code-patch-verify',
   role: 'You are a senior engineer verifying a code patch.',
   task: 'Check that the patch fixes the stated problem, does not introduce a regression, handles edge cases and matches the surrounding style. Name the specific line or logic at fault if it fails.',
@@ -537,6 +538,14 @@ export const codePatchRouter = judge({
   keys: ['patch', 'diff', 'code', 'issue', 'bug', 'description'],
   emptyHint: 'I cannot verify a patch because none was supplied. Pass the diff as the patch parameter and the problem as issue.',
   maxTokens: 550,
+});
+
+// A run or commit that GitHub has a record for is answered from that record;
+// the model judges only what GitHub cannot be asked about.
+export const codePatchRouter = publicRecordRouter({
+  canonical: 'code-patch-verify',
+  judgeRouter: codePatchJudge,
+  lookup: (params) => lookupGithubCi(String(params.query ?? params.question ?? params.patch ?? params.description ?? '')),
 });
 
 export const regressionVerifyRouter = judge({
