@@ -49,3 +49,7 @@ test('no record on GitHub means no answer from here, so the model judges instead
   assert.equal(await lookupGithubCi('Did o4/r4 run 444444444 pass?'), null);
   assert.equal(await lookupGithubCi('Is the patch verified?'), null);
 });
+
+test('repoCandidates finds a repo that ends the question with a question mark', () => {
+  assert.equal(repoCandidates('What was the conclusion of run 34730395774 of BurntSushi/ripgrep?')[0], 'BurntSushi/ripgrep');
+});

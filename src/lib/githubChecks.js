@@ -36,7 +36,7 @@ export function repoCandidates(text) {
   };
   const t = String(text);
   for (const m of t.matchAll(/github\.com\/([\w.-]+)\/([\w.-]+)/gi)) add(m[1], m[2]);
-  for (const m of t.matchAll(/\b([A-Za-z0-9][\w.-]{0,38})\/([A-Za-z0-9][\w.-]{0,99})(?=@|\s|,|\.|:|$)/g)) {
+  for (const m of t.matchAll(/\b([A-Za-z0-9][\w.-]{0,38})\/([A-Za-z0-9][\w.-]{0,99})(?=@|\s|,|\.|:|[?!;)"']|$)/g)) {
     if (/\d{4}\/\d/.test(m[0]) || /^(and|or|http|https)$/i.test(m[1])) continue;
     add(m[1], m[2]);
   }
