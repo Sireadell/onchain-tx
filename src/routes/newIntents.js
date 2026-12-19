@@ -6,6 +6,8 @@
 
 import { Router } from 'express';
 import { lookupGithubCi } from '../lib/githubChecks.js';
+import { fetchForecasts, forecastSentence } from '../lib/airportForecast.js';
+import { routeCodes, icaoFor } from './checkTransitLock.js';
 import { makeLlmIntentRouter, collectInput } from '../lib/llmIntentRoute.js';
 import { assessTravel } from '../lib/faaStatus.js';
 import { lookupFlight } from '../lib/flightLookup.js';
@@ -681,10 +683,35 @@ export const hotelAvailabilityRouter = judge({
   emptyHint: 'I cannot check hotels because no city or hotel was supplied. Pass it as the hotel or query parameter.',
 });
 
-export const flightAvailabilityRouter = judge({
+const flightAvailabilityJudge = judge({
   intent: 'FLIGHT_AVAILABILITY', canonical: 'flight-availability',
   role: 'You answer flight availability and fare questions.',
   task: 'From the route, date and passengers supplied, name the airlines that usually fly it, the typical frequency, the typical fare range and the cheapest day pattern. Say that live seats must be confirmed with the airline or booking site.',
   keys: ['flight', 'route', 'origin', 'destination', 'date', 'airline', 'passengers'],
   emptyHint: 'I cannot check flights because no route was supplied. Pass it as the route or query parameter.',
+});
+
+// Seat inventory is private to airlines, so the honest answer is "unverified".
+// The forecast (TAF) for the airports the question names is the public, live
+// part, and replaces the model's guessed typical fares. No airport named, or
+// no forecast available: the judge answers as before.
+async function lookupFlightForecast(params) {
+  const text = String(params.query ?? params.question ?? [params.route, params.origin, params.destination, params.flight].filter(Boolean).join(' '));
+  const codes = routeCodes(text);
+  if (!codes.length) return null;
+  const forecasts = await fetchForecasts(codes, icaoFor);
+  const note = forecastSentence(forecasts);
+  if (!note) return null;
+  return {
+    verdict: 'Unverified',
+    summary: `Unverified: live seat availability and fares on ${codes.join(' to ')} are held in airline reservation systems and no public source exposes them, so they are not stated here. Confirm the cabin and fare with the airline or a booking site.${note}`,
+    route: codes.join(' to '),
+    airport_forecasts: forecasts,
+  };
+}
+
+export const flightAvailabilityRouter = publicRecordRouter({
+  canonical: 'flight-availability',
+  judgeRouter: flightAvailabilityJudge,
+  lookup: lookupFlightForecast,
 });

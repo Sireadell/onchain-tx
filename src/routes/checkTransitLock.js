@@ -8,6 +8,7 @@ import { Router } from 'express';
 import { firstUsableValue } from '../lib/entityExtract.js';
 import { respondUnusableInput } from '../lib/unusableInput.js';
 import { airportsFromText } from '../lib/faaStatus.js';
+import { fetchForecasts, forecastSentence } from '../lib/airportForecast.js';
 
 const router = Router();
 const now = () => new Date().toISOString();
@@ -38,7 +39,7 @@ export function bookingRef(text) {
   return null;
 }
 
-const icaoFor = (code) => ICAO[code] ?? `K${code}`;
+export const icaoFor = (code) => ICAO[code] ?? `K${code}`;
 
 async function metars(codes) {
   const ids = codes.map(icaoFor);
@@ -66,12 +67,12 @@ async function handler(req, res) {
   const checkedAt = now();
   let conditions = [];
   let weatherNote = '';
+  let forecasts = [];
   if (codes.length) {
-    try {
-      conditions = await metars(codes);
-    } catch (err) {
-      weatherNote = ` Current airport conditions could not be read (${err.message}).`;
-    }
+    const [metarR, tafR] = await Promise.allSettled([metars(codes), fetchForecasts(codes, icaoFor)]);
+    if (metarR.status === 'fulfilled') conditions = metarR.value;
+    else weatherNote = ` Current airport conditions could not be read (${metarR.reason.message}).`;
+    if (tafR.status === 'fulfilled') forecasts = tafR.value;
   }
   const lock = 'A fare, seat or booking lock exists only in the airline or travel agency reservation record (the booking and its ticketing time limit), which no public source exposes, so whether it is locked, at what price and until when is not reported. The booking confirmation or the airline manage-booking page shows all three.';
   const seen = conditions.filter((c) => c.flight_category);
@@ -83,7 +84,7 @@ async function handler(req, res) {
   } else if (codes.length && !weatherNote) {
     weather = ` No current METAR was available for ${codes.join(' and ')}.`;
   }
-  const summary = `Unverified: the lock status${ref ? ` of booking ${ref}` : ''}${codes.length > 1 ? ` on ${codes.join(' to ')}` : ''} cannot be confirmed from public data. ${lock}${weather}${weatherNote} Checked ${checkedAt}.`;
+  const summary = `Unverified: the lock status${ref ? ` of booking ${ref}` : ''}${codes.length > 1 ? ` on ${codes.join(' to ')}` : ''} cannot be confirmed from public data. ${lock}${weather}${forecastSentence(forecasts)}${weatherNote} Checked ${checkedAt}.`;
   return res.json({
     status: 'ok',
     verdict: 'unverified',
@@ -96,6 +97,7 @@ async function handler(req, res) {
     price: null,
     expires_at: null,
     airport_conditions: conditions,
+    airport_forecasts: forecasts,
     source: seen.length ? 'aviationweather.gov METAR' : 'none (reservation record is not public)',
     checked_at: checkedAt,
   });
