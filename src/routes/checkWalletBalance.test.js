@@ -401,3 +401,8 @@ test('wallet balance: the block in the question is read in every logged form', (
   assert.equal(findBlockNumber({}, 'What is the ETH balance of 0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045 on ethereum?'), null);
   assert.equal(findBlockNumber({ block: '18000000' }, 'anything'), 18000000);
 });
+
+test('findBlockNumber reads the block from a pasted RPC snapshot', () => {
+  const q = 'Read this snapshot. RPC snapshot (2026-12-16, Ethereum): { "chain": "Ethereum", "blockNumber": 26640000, "blockTimestampUtc": "2026-12-16", "address": "0x176f3dab24a159341c0509bb36b833e7fdd0a132", "resultHex": "0xdfe3d3902" }';
+  assert.equal(findBlockNumber({}, q), 26640000);
+});

@@ -58,6 +58,8 @@ const BLOCK_NUM_LONG = String.raw`(\d{1,3}(?:[,_]\d{3})+|\d{4,})(?![\d,_]*\d)`;
 // Ordered: the explicit "block N" forms first, then "height N", then the
 // looser forms that need a long number to be safe.
 const BLOCK_PATTERNS = [
+  // A pasted RPC snapshot: "blockNumber": 26640000, block_number: 26640000
+  new RegExp(String.raw`["']?block_?number["']?\s*[:=]\s*["']?${BLOCK_NUM_LONG}`, 'i'),
   // "block 19,000,000", "block #18000000", "block number 110,500,000",
   // "block height 967,764", "Reference block: 60,000,000"
   new RegExp(String.raw`\bblock(?:\s+(?:number|height|no\.?|num))?\s*[#:]?\s*${BLOCK_NUM}(?!\s*(?:%|percent|seconds?|secs?|minutes?|mins?|hours?|days?|blocks|confirmations?|x\b))`, 'i'),

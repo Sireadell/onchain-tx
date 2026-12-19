@@ -523,7 +523,8 @@ export async function handleWalletBalance(req, res) {
       knownTok = knownToken(tokenChainKey, String(rawToken).trim()) ?? findTokenSymbol(String(rawToken), tokenChainKey);
       if (knownTok) token = knownTok.address;
     }
-  } else if (tokenChainKey) {
+  } else if (tokenChainKey && !/\bnative\b/i.test(question)) {
+    // "the native ETH balance backing WETH" asks for the coin, not the token.
     knownTok = findTokenSymbol(question, tokenChainKey);
     if (knownTok) token = knownTok.address;
   }
