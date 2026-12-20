@@ -74,7 +74,7 @@ async function handleResearchSynthesis(req, res) {
 
   let result;
   try {
-    result = await searchWeb(synthesisQuery(query), { topic: 'general', maxResults });
+    result = await searchWeb(synthesisQuery(query), { topic: 'general', maxResults, plainQuery: query.slice(0, 380) });
   } catch (err) {
     if (err instanceof WebSearchError) {
       return res.status(502).json({

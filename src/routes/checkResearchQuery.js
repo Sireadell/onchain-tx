@@ -80,7 +80,7 @@ async function handleResearchQuery(req, res) {
 
   let result;
   try {
-    result = await searchWeb(researchQueryPrompt(query), { topic: 'general', maxResults: readMaxResults(params), bestEffort: true });
+    result = await searchWeb(researchQueryPrompt(query), { topic: 'general', maxResults: readMaxResults(params), bestEffort: true, plainQuery: query.slice(0, 380) });
   } catch (err) {
     if (err instanceof WebSearchError) {
       return res.status(502).json({
