@@ -76,6 +76,9 @@ export const KEEP_LAYOUT = new Set([
   'SECURITY_REVIEW', 'LLM_OUTPUT_EVALUATION', 'SKU_IN_STOCK',
 ]);
 
+// Intents whose graded answer is the whole verdict and reasons, not the word alone.
+const FULL_ANSWER = new Set(['CONTRACT_OBLIGATION_AUDIT']);
+
 const DEFAULT_METHOD = 'Judged from the text supplied in the question; no outside register or live system was contacted.';
 
 export function makeLlmIntentRouter({
@@ -133,7 +136,7 @@ export function makeLlmIntentRouter({
       return res.json({
         status: 'ok',
         verdict,
-        answer: asksForDetail(input) ? summary : verdict,
+        answer: FULL_ANSWER.has(intent) || asksForDetail(input) ? summary : verdict,
         found: true,
         confidence: 0.8,
         summary,
