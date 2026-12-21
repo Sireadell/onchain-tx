@@ -569,7 +569,7 @@ export const purchaseOrderRouter = publicRecordRouter({
 export const fareRuleRouter = judge({
   intent: 'FARE_RULE_VERIFY', canonical: 'fare-rule-verify',
   role: 'You verify airline or rail fare rules.',
-  task: 'From the fare class and carrier supplied, state the change, cancellation, baggage and refund rules that normally apply, and whether the traveller\'s claim is consistent with them. Say that the carrier\'s current fare rules govern.',
+  task: 'From the fare class and carrier supplied, state the change, cancellation, baggage and refund rules that normally apply, and whether the traveller\'s claim is consistent with them. Where the question asks what is owed or returned, work out the figure: a difference that the rule forfeits is lost, not owed, so it is never added to what the passenger pays. Say that the carrier\'s current fare rules govern.',
   verdicts: ['Allowed', 'Allowed with fee', 'Not allowed', 'Unclear'],
   keys: ['fare', 'fare_class', 'airline', 'carrier', 'ticket', 'rule', 'claim'],
   emptyHint: 'I cannot verify a fare rule because no fare or carrier was supplied. Pass it as the fare or query parameter.',

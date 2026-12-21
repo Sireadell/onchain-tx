@@ -76,6 +76,32 @@ async function answerGeneralCreditQuestion(res, rawInput) {
   });
 }
 
+// Debt-to-income is plain arithmetic on the figures the question gives.
+export function dtiAnswer(text) {
+  const t = String(text ?? '');
+  if (!/\bDTI\b|debt[- ]to[- ]income|front[- ]end|back[- ]end/i.test(t)) return null;
+  const money = (re) => {
+    const m = re.exec(t);
+    return m ? Number(m[1].replace(/,/g, '')) : null;
+  };
+  const income = money(/(?:gross )?(?:monthly )?(?:gross )?income(?: of)?\s*:?\s*\$\s?([\d,]+(?:\.\d+)?)/i);
+  const housing = money(/(?:PITI|housing(?: payment| expense)?|mortgage payment)(?: of)?\s*:?\s*\$\s?([\d,]+(?:\.\d+)?)/i);
+  if (!income || !housing) return null;
+  const debts = [...t.matchAll(/\b(auto|car|student|credit card|minimum card|card|personal|other)\b[^$.;]{0,30}\$\s?([\d,]+(?:\.\d+)?)/gi)]
+    .map((m) => ({ name: m[1].toLowerCase(), amount: Number(m[2].replace(/,/g, '')) }));
+  const total = housing + debts.reduce((sum, d) => sum + d.amount, 0);
+  const front = (housing / income) * 100;
+  const back = (total / income) * 100;
+  const limit = Number(/(\d{2}(?:\.\d+)?)\s*%\s*(?:DTI|threshold|limit|cap|maximum)/i.exec(t)?.[1] ?? 43);
+  return `Front-end DTI: ${front.toFixed(2)}% ($${housing} housing / $${income} gross monthly income). `
+    + `Back-end DTI: ${back.toFixed(2)}% ($${total} total monthly debt / $${income}). `
+    + `${back <= limit ? 'It passes' : 'It exceeds'} the ${limit}% threshold by ${Math.abs(limit - back).toFixed(2)} points${back <= limit ? ' of headroom' : ''}.`;
+}
+
+// A question about a rule, report or ratio names no company, so the registry
+// can only answer it with nonsense.
+const NOT_A_COMPANY = /\b(?:CFR|regulation|DTI|debt[- ]to[- ]income|appendix|underwriting|publication|printed|table reports?|guaranteed[- ]loan)\b/i;
+
 const PARAM_KEYS = [
   'company', 'entity', 'name', 'company_name', 'legal_name', 'business',
   'query', 'q', 'question', 'text', 'input', 'search',
@@ -117,6 +143,20 @@ async function handleCreditScoreVerify(req, res) {
       res,
       'I cannot verify a business entity because no company name was supplied. Pass a company name as the company parameter.',
     );
+  }
+
+  // The figures and the rule wording can run past the length used for a
+  // company name, so they are read from the whole question.
+  const whole = String(firstUsableValue(params.query, params.q, params.question, params.text, params.input) ?? rawInput).slice(0, 2_000);
+  const dti = dtiAnswer(whole);
+  if (dti) {
+    return res.json({ status: 'ok', verdict: 'computed', found: true, answer: dti, summary: dti, confidence: 0.95, checked_at: new Date().toISOString() });
+  }
+  if (NOT_A_COMPANY.test(whole) && !/\bLEI\b|GLEIF/.test(whole)) {
+    const found = hasWebSearchProvider() ? await searchWeb(whole, { budgetMs: WEB_BUDGET_MS }).catch(() => null) : null;
+    const text = typeof found?.answer === 'string' ? found.answer.trim() : '';
+    if (!text) return respondUnusableInput(res, 'This asks about a lending rule or published figure, not a company, so the company register cannot answer it.');
+    return res.json({ status: 'ok', verdict: 'found', found: true, answer: text, summary: text, sources: (found.results ?? []).slice(0, 3), confidence: 0.7, checked_at: new Date().toISOString() });
   }
 
   if (isGeneralCreditQuestion(rawInput)) return answerGeneralCreditQuestion(res, rawInput);

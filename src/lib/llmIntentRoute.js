@@ -49,6 +49,13 @@ export function leadingVerdict(text, verdicts) {
   return found ?? null;
 }
 
+// A question that asks for a figure, a quoted rule or a list is not answered
+// by the verdict word alone ("what do they owe or receive?" -> "Allowed with
+// fee").
+export function asksForDetail(text) {
+  return /\b(?:compute|calculate|how much|how many|what (?:do|does|can|will|is the exact)[^?]{0,60}\b(?:owe|pay|receive|get back)|exact (?:credit|amount|figure|cap)|liability cap|identify the|give (?:that|the) (?:specific )?(?:sentence|figure|amount))\b/i.test(String(text ?? ''));
+}
+
 // Plain text for the answer field: no markdown emphasis, headings or
 // citation markers. Code blocks are kept as-is for the code intents.
 function tidy(text, { keepCode }) {
@@ -126,7 +133,7 @@ export function makeLlmIntentRouter({
       return res.json({
         status: 'ok',
         verdict,
-        answer: verdict,
+        answer: asksForDetail(input) ? summary : verdict,
         found: true,
         confidence: 0.8,
         summary,
