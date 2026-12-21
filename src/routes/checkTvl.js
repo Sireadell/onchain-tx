@@ -32,6 +32,7 @@ import { extractSubject, freeTextParam, looksLikeSentence, firstUsableValue } fr
 import { resolveChainLoose } from '../lib/chains.js';
 import { describeAddressMiss, ADDRESS_RE } from '../lib/addressContext.js';
 import { cleanSubject } from '../lib/questionRead.js';
+import { namedDate } from '../lib/datedRates.js';
 
 const router = Router();
 
@@ -264,6 +265,19 @@ export function roughUsd(n) {
   return `$${n.toFixed(2)}`;
 }
 
+async function tvlOn(protocol, chain, date) {
+  const url = protocol
+    ? `https://api.llama.fi/protocol/${encodeURIComponent(protocol)}`
+    : `https://api.llama.fi/v2/historicalChainTvl/${encodeURIComponent(chain)}`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+  if (!res.ok) return null;
+  const body = await res.json();
+  const series = protocol ? body.tvl : body;
+  const point = series?.find((p) => new Date(p.date * 1000).toISOString().slice(0, 10) === date);
+  const value = point?.totalLiquidityUSD ?? point?.tvl;
+  return Number.isFinite(value) ? value : null;
+}
+
 async function handleTvl(req, res) {
   const params = req.method === 'GET' ? req.query : req.body;
   // Trimmed here, not just in the transport: an untrimmed value still
@@ -426,6 +440,18 @@ async function handleTvl(req, res) {
       error: err.message,
       as_of: new Date().toISOString(),
     });
+  }
+
+  // A question about a past date gets that day's figure from DefiLlama's
+  // history, not today's.
+  const asked = namedDate(String(firstUsableValue(params?.question, params?.query, params?.q, question) ?? ''));
+  const past = asked && asked < new Date().toISOString().slice(0, 10) && !(protocol && tvlChain)
+    ? await tvlOn(protocol, tvlChain, asked).catch(() => null)
+    : null;
+  if (past !== null) {
+    const name = protocol ? (catalogHit ? catalogHit.name : protocolDisplayName(protocol)) : `The ${tvlChain} chain`;
+    const answer = `tvl_usd: ${past.toFixed(2)}. ${name} had a total value locked (TVL) of $${past.toFixed(2)} (${roughUsd(past)}) on ${asked}${protocol ? ', total across chains' : ''}, from DefiLlama's daily history.`;
+    return res.json({ query, query_type: queryType, status: 'ok', tvl_usd: past, as_of: asked, source: 'DefiLlama', confidence: 1.0, answer, summary: answer });
   }
 
   // Plain decimal, no thousands separators: verified against the live

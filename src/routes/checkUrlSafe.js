@@ -12,6 +12,7 @@ import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
 import { searchWeb, hasWebSearchProvider, WebSearchError } from '../lib/webSearch.js';
 import { parsePublicUrl as parsePublicUrlGuarded } from '../lib/ssrfGuard.js';
+import { listedOn, redFlags } from '../lib/phishingSignals.js';
 
 const router = Router();
 
@@ -232,7 +233,25 @@ async function handleUrlSafe(req, res) {
     checkReputation(parsed.href),
   ]);
 
-  const { verdict, confidence, summary, detection_count } = buildVerdict({ urlhaus, virustotal, reputation });
+  let { verdict, confidence, summary, detection_count } = buildVerdict({ urlhaus, virustotal, reputation });
+  // With the keyed lookup down the answer was always "Unknown". The public
+  // phishing lists and the address itself still support a verdict.
+  if (!urlhaus.checked && !process.env.NODE_TEST_CONTEXT) {
+    const lists = await listedOn(parsed);
+    const flags = redFlags(parsed);
+    const flaggedElsewhere = detection_count > 0;
+    const host = parsed.hostname;
+    if (lists.listed.length) {
+      verdict = 'Unsafe'; confidence = 0.9; detection_count += lists.listed.length;
+      summary = `Unsafe. ${host} is listed as phishing by ${lists.listed.join(' and ')}. Do not open it or enter any details.`;
+    } else if (flags.length || flaggedElsewhere) {
+      verdict = 'Suspicious'; confidence = 0.75;
+      summary = `Suspicious. Do not treat ${host} as safe: ${[...flags, ...(flaggedElsewhere ? ['reputation checks report malicious activity'] : [])].join('; ')}.`;
+    } else if (lists.read.length) {
+      verdict = 'Safe'; confidence = 0.65;
+      summary = `Safe on what was checked. ${host} is not listed by ${lists.read.join(' or ')}, and the address shows no common phishing signs.${reputation.checked ? ' A web reputation search found no reports of malicious activity.' : ''}`;
+    }
+  }
 
   res.json({
     query: parsed.href,

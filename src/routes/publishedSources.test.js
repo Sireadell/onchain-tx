@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parsePmms } from '../lib/loanRates.js';
+import { specialAddress } from './checkThreatIpReputation.js';
+import { redFlags } from '../lib/phishingSignals.js';
 import { benchmarkAsked, namedDate, impossibleTerms, lookupBenchmark } from '../lib/datedRates.js';
 import { chemicalAsked } from '../lib/pubchem.js';
 import { parseFeed } from '../lib/officialNews.js';
@@ -46,4 +48,16 @@ test('storm questions keep their stated window, coordinates and town', () => {
 test('conversational wording is not part of a headline topic', () => {
   assert.equal(extractTopic("What's going on in the entertainment industry lately?").topic, 'entertainment industry');
   assert.equal(extractTopic('Show me the most recent headlines related to machine learning?').topic, 'machine learning');
+});
+
+test('reserved and blocklist addresses are explained, not scored', () => {
+  assert.match(specialAddress('198.51.100.45').summary, /documentation-only/);
+  assert.match(specialAddress('127.0.0.2', 'on Spamhaus ZEN').summary, /SBL/);
+  assert.equal(specialAddress('45.148.10.15'), null);
+});
+
+test('warning signs are read from the address', () => {
+  assert.ok(redFlags(new URL('https://whatsapp-web-verify-login.com')).length >= 2);
+  assert.ok(redFlags(new URL('https://itrustcapitellogin.webflow.io/')).length >= 2);
+  assert.deepEqual(redFlags(new URL('https://www.paypal.com/')), []);
 });

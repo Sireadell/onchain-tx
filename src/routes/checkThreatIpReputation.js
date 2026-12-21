@@ -1,4 +1,4 @@
-﻿// THREAT_IP_REPUTATION signal endpoint. Given an IP or domain, checks
+// THREAT_IP_REPUTATION signal endpoint. Given an IP or domain, checks
 // reputation via AbuseIPDB and AlienVault OTX free APIs. No API key needed
 // for OTX; AbuseIPDB free tier is rate-limited. Falls back to a threat
 // summary if both fail.
@@ -79,6 +79,30 @@ async function fetchAbuseIPDB(ip) {
     }
   }
   return { unavailable: true, reason: lastErr?.message ?? 'unknown error' };
+}
+
+// Addresses that no threat feed can score because they are not real hosts.
+export function specialAddress(ip, text = '') {
+  if (!ip) return null;
+  if (/spamhaus|\bZEN\b|DNSBL/i.test(text) && /^127\.0\.0\.\d+$/.test(ip)) {
+    const meaning = {
+      2: 'the Spamhaus SBL: a known spam source or spam operation',
+      3: 'the SBL CSS list: a low-reputation sender',
+      4: 'the XBL: a compromised or infected machine',
+      9: 'the DROP list: a hijacked or criminal-run network',
+      10: 'the PBL: an end-user address that should not send mail directly',
+      11: 'the PBL: an end-user address that should not send mail directly',
+    }[ip.split('.')[3]];
+    if (!meaning) return null;
+    return { verdict: 'listed', summary: `A ${ip} reply from zen.spamhaus.org means the queried address is listed on ${meaning}. It is a return code, not a host to be scored. Treat the queried sender as bad reputation and reject or quarantine its mail.` };
+  }
+  const ranges = [
+    [/^(?:192\.0\.2|198\.51\.100|203\.0\.113)\./, 'a documentation-only address reserved by RFC 5737, never routed on the public internet'],
+    [/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/, 'a private network address (RFC 1918), not reachable from the public internet'],
+    [/^127\./, 'the loopback address of the machine itself'],
+  ];
+  const hit = ranges.find(([re]) => re.test(ip));
+  return hit ? { verdict: 'not_applicable', summary: `${ip} has no public threat reputation: it is ${hit[1]}. No external attacker can be identified from it, so do not block or attribute on this address alone; check your own logs for the real source.` } : null;
 }
 
 function getThreatSummary(value, valueType, abuseData, otxData) {
@@ -174,6 +198,14 @@ async function handleThreatIpReputation(req, res) {
       res,
       `I cannot determine a threat reputation for ${quoteParam(rawInput)} because it does not appear to be a valid IP address or domain name. Pass an IPv4 or IPv6 address or a hostname.`,
     );
+  }
+
+  const special = specialAddress(ip, text);
+  if (special) {
+    return res.json({
+      query: value, status: 'ok', summary: special.summary, verdict: special.verdict, confidence: 0.95,
+      canonical: ['threat-ip-reputation', value].join(':'), checked_at: new Date().toISOString(),
+    });
   }
 
   // Query both sources in parallel, allowing failures
