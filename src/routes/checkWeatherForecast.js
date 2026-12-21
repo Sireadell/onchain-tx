@@ -14,6 +14,7 @@ import { parseWhen, parseFocus, MAX_FORECAST_DAY_OFFSET } from '../lib/questionP
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { questionMatchesIntent, WEATHER_CUES } from '../lib/intentGuard.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
+import { windowForecast } from '../lib/weatherWindow.js';
 
 const router = Router();
 
@@ -215,6 +216,20 @@ async function handleWeatherForecast(req, res) {
       'This request does not appear to ask about weather. Ask for a forecast or a weather condition and name the location.',
     );
   }
+  // A window the question states exactly is answered for exactly those hours
+  // or days. Anything it cannot settle falls through to the daily forecast.
+  if (!params?.when && !params?.days) {
+    const stated = [text, fallbackText].filter(Boolean).sort((a, b) => b.length - a.length)[0];
+    const exact = await windowForecast(stated).catch(() => null);
+    if (exact) {
+      const { summary: said, high, low, rain, location, ...rest } = exact;
+      return res.json({
+        query: rawLocation, status: 'ok', summary: said, confidence: 0.95, canonical: ['weather', location, exact.window].join(':'),
+        location, temp_max_c: high, temp_min_c: low, precipitation_total_mm: rain, ...rest, checked_at: new Date().toISOString(),
+      });
+    }
+  }
+
   // An explicit when/focus param wins over one parsed from the question,
   // so a caller that knows what it wants is never second-guessed.
   const when = params?.when ? parseWhen(String(params.when)) : parseWhen(text);

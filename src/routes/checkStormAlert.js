@@ -14,6 +14,7 @@ import { parseWhen } from '../lib/questionParse.js';
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { freeTextMatchesIntent, questionMatchesIntent, STORM_CUES } from '../lib/intentGuard.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
+import { bulletinAnswer } from '../lib/nwsAlerts.js';
 
 const router = Router();
 
@@ -113,6 +114,8 @@ async function handleStormAlert(req, res) {
   // answer, and reading its long zone names as a town picked places at
   // random. The refusal is handed to the search-backed fallback.
   if (/\bbulletin\b|\bNWS\b|(?:Warning|Advisory|Watch)\s+(?:for|issued)\b/.test(text)) {
+    const bulletin = await bulletinAnswer(text).catch(() => null);
+    if (bulletin) return res.json({ status: 'ok', confidence: 0.95, ...bulletin, checked_at: new Date().toISOString() });
     return respondUnusableInput(res, 'This asks what a published weather bulletin says, which the wind forecast used here does not carry.');
   }
 

@@ -31,7 +31,7 @@ export function solanaVoteKey(text) {
   return /(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])/.exec(t)?.[0] ?? null;
 }
 
-async function solanaValidator(res, key) {
+async function solanaValidator(res, key, askedEpoch) {
   const reply = await fetch(SOLANA_RPC, {
     method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(10_000),
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getVoteAccounts', params: [{ votePubkey: key, keepUnstakedDelinquents: true }] }),
@@ -40,8 +40,8 @@ async function solanaValidator(res, key) {
   const hit = current ?? reply?.result?.delinquent?.[0];
   if (!hit) return false;
   const stake = hit.activatedStake / 1e9;
-  const [epoch, credits, previous] = hit.epochCredits?.at(-1) ?? [];
-  const summary = `Solana vote account ${hit.votePubkey} is ${current ? 'active (not delinquent)' : 'delinquent'}: commission ${hit.commission}%, activated stake ${stake.toFixed(2)} SOL, last vote at slot ${hit.lastVote}${epoch !== undefined ? `, ${credits - previous} vote credits so far in epoch ${epoch}` : ''}. Node identity ${hit.nodePubkey}. Source: Solana mainnet getVoteAccounts.`;
+  const [epoch, credits, previous] = hit.epochCredits?.find((e) => e[0] === askedEpoch) ?? hit.epochCredits?.at(-1) ?? [];
+  const summary = `Solana vote account ${hit.votePubkey} is ${current ? 'active (not delinquent)' : 'delinquent'}: commission ${hit.commission}%, activated stake ${stake.toFixed(2)} SOL, last vote at slot ${hit.lastVote}${epoch !== undefined ? `, ${credits - previous} vote credits in epoch ${epoch}${epoch === hit.epochCredits.at(-1)[0] ? ' so far' : ''}` : ''}. Node identity ${hit.nodePubkey}. Source: Solana mainnet getVoteAccounts.`;
   res.json({ status: 'ok', summary, answer: summary, confidence: 0.9, active: Boolean(current), commission: hit.commission, activated_stake_sol: stake, source: 'Solana mainnet RPC', checked_at: new Date().toISOString() });
   return true;
 }
@@ -51,7 +51,7 @@ async function handle(req, res) {
   const raw = firstUsableValue(params.validator, params.validator_index, params.index, params.pubkey, params.id);
   const voteKey = solanaVoteKey(`${raw ?? ''} ${freeTextParam(params) ?? ''}`);
   if (voteKey) {
-    if (await solanaValidator(res, voteKey).catch(() => false)) return;
+    if (await solanaValidator(res, voteKey, Number(/\bepoch\s*#?\s*(\d{1,6})/i.exec(freeTextParam(params) ?? '')?.[1])).catch(() => false)) return;
     return respondUnusableInput(res, `No current or delinquent Solana vote account ${voteKey} was returned by Solana mainnet just now.`);
   }
   const id = parseValidatorId(raw, freeTextParam(params));

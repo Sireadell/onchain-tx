@@ -115,21 +115,34 @@ export async function registryFacts(text) {
   return facts.join(' ');
 }
 
+export function dropUnconfirmedLei(answer, confirmed) {
+  return answer.replace(/\b(?=[A-Z0-9]*[A-Z])[A-Z0-9]{18}\d{2}\b|\b[A-Z0-9]{4}00[A-Z0-9]{12,14}\b/g, (lei) => (confirmed.includes(lei) ? lei : 'not confirmed in the register'));
+}
+
 export const b2bIdentityRouter = Router();
 b2bIdentityRouter.use(async (req, res, next) => {
   const params = (req.method === 'GET' ? req.query : req.body) ?? {};
   const text = collectInput(params, ['company', 'domain', 'name', 'email', 'organization', 'business']);
   const record = process.env.NODE_TEST_CONTEXT ? '' : await registryFacts(text).catch(() => '');
+  const send = res.json.bind(res);
+  // The model filled in made-up LEI codes when asked for one.
+  res.json = (body) => {
+    if (body && typeof body.summary === 'string') {
+      body.summary = dropUnconfirmedLei(body.summary, `${text} ${record}`);
+      if (typeof body.answer === 'string') body.answer = dropUnconfirmedLei(body.answer, `${text} ${record}`);
+    }
+    return send(body);
+  };
   if (record) {
     params.public_record = record;
-    const send = res.json.bind(res);
+    const clean = res.json;
     res.json = (body) => {
       if (body && typeof body.summary === 'string') {
         body.summary = `${record} ${body.status === 'ok' ? body.summary : ''}`.trim();
         body.answer = body.summary;
         body.status = 'ok';
       }
-      return send(body);
+      return clean(body);
     };
   }
   return b2bJudge(req, res, next);
