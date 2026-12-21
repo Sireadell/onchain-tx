@@ -10,6 +10,7 @@ import {
   PMMS_ATTRIBUTION, NYFED_ATTRIBUTION, weekOnOrBefore, yearContext,
 } from '../lib/loanRates.js';
 import { pastDateFromText } from './newData.js';
+import { lookupBenchmark, impossibleTerms } from '../lib/datedRates.js';
 import { respondUnusableInput } from '../lib/unusableInput.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
 
@@ -27,6 +28,19 @@ async function handleLoanInterestRateQuote(req, res) {
   const params = (req.method === 'GET' ? req.query : req.body) ?? {};
   const typeText = firstUsableValue(...TYPE_PARAM_KEYS.map((k) => params[k]));
   const freeText = firstUsableValue(...FREE_TEXT_KEYS.map((k) => params[k]));
+
+  const question = String(freeText ?? typeText ?? '').slice(0, 1_000);
+  const rejected = impossibleTerms(question);
+  if (rejected) {
+    return res.json({ status: 'ok', verdict: 'Not qualified', summary: rejected, confidence: 0.9, rate_percent: null, checked_at: new Date().toISOString() });
+  }
+  // A benchmark that is not a mortgage (SOFR, SONIA, fed funds, prime on a
+  // past date, Treasury) comes from its own publisher. A source that fails
+  // falls through to the answer below.
+  const benchmark = await lookupBenchmark(question).catch(() => null);
+  if (benchmark) {
+    return res.json({ status: 'ok', ...benchmark, confidence: 0.95, checked_at: new Date().toISOString() });
+  }
 
   let type;
   try {

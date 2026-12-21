@@ -335,6 +335,45 @@ export async function osmLookup(input) {
   }
 }
 
+const US_STATE_CODES = {
+  AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming',
+};
+
+// "Linares, Colombia" or "Nairobi, Kenya" written anywhere in a sentence. The
+// first geocoder hit for the city alone was often a namesake elsewhere, and a
+// word earlier in the sentence ("East Africa") could win outright.
+const PAIR_RE = /\b(\p{Lu}[\p{L}.'-]*(?:\s+\p{Lu}[\p{L}.'-]*){0,3}),\s*(\p{Lu}[\p{L}]+(?:\s+\p{Lu}[\p{L}]+){0,2})/gu;
+
+async function resolveNamedPair(input) {
+  for (const match of String(input ?? '').matchAll(PAIR_RE)) {
+    const region = US_STATE_CODES[match[2]] ?? match[2].replace(/^T\u00fcrkiye$/, 'Turkey');
+    const wanted = [region, expandCountryAbbreviation(region)].filter(Boolean).map((v) => v.toLowerCase());
+    // A sentence's opening words can run into the city name, so shorter tails
+    // are tried too: "Across Kansas City", "Kansas City", "City".
+    const words = match[1].split(/\s+/);
+    for (let i = 0; i < words.length; i += 1) {
+      const city = words.slice(i).join(' ');
+      const cacheKey = `pair:${city.toLowerCase()}|${wanted[0]}`;
+      let resolved = geocodeCache.get(cacheKey);
+      if (resolved === undefined) {
+        const url = `${GEOCODE_URL}?name=${encodeURIComponent(city)}&count=20&format=json`;
+        // One retry, then OpenStreetMap: giving up here sent the question on
+        // to the namesake-prone lookup this function exists to avoid.
+        const body = await fetchJson(url, 'geocoding').catch(() => fetchJson(url, 'geocoding').catch(() => null));
+        if (!body) return osmLookup(`${city}, ${region}`);
+        const hit = body?.results?.find((r) => [r.country, r.admin1].some((v) => v && wanted.includes(v.toLowerCase())));
+        resolved = hit ? {
+          name: [hit.name, hit.admin1, hit.country].filter(Boolean).join(', '),
+          latitude: hit.latitude, longitude: hit.longitude, timezone: hit.timezone ?? null,
+        } : null;
+        geocodeCache.set(cacheKey, resolved, GEOCODE_CACHE_TTL_MS);
+      }
+      if (resolved) return resolved;
+    }
+  }
+  return null;
+}
+
 export async function resolveLocation(input) {
   // Coordinates win over any place name in the same sentence, and cost no
   // geocode call at all. Covers both a bare "lat,lon" and the long form
@@ -348,6 +387,9 @@ export async function resolveLocation(input) {
       longitude: coords.longitude,
     };
   }
+
+  const named = await resolveNamedPair(input);
+  if (named) return named;
 
   const candidates = locationCandidates(input);
   if (candidates.length === 0) throw new WeatherLookupError(`no place name found in '${input}'`);
@@ -558,11 +600,11 @@ const SEVERE_HAIL_CODES = new Set([96, 99]);
 // next `hours` (default 48), based on peak wind gust (Beaufort force) and
 // whether a thunderstorm is forecast in that window — not current
 // conditions, and not a generic day-by-day forecast.
-export async function fetchStormRisk(input, hours = 48) {
+export async function fetchStormRisk(input, hours = 48, { startIso = null } = {}) {
   const location = await resolveLocation(input);
   const span = Math.min(Math.max(hours, 1), 16 * 24);
 
-  const cacheKey = `${roundCoord(location.latitude)},${roundCoord(location.longitude)}|${span}`;
+  const cacheKey = `${roundCoord(location.latitude)},${roundCoord(location.longitude)}|${span}|${startIso ?? ''}`;
   const cached = stormCache.get(cacheKey);
   if (cached) return { ...cached, name: location.name };
 
@@ -575,9 +617,22 @@ export async function fetchStormRisk(input, hours = 48) {
     forecast_days: String(Math.min(Math.ceil(span / 24) + 1, 16)),
     timezone: 'auto',
   });
-  const { body, source, degraded, attribution } = await fetchWithFallback(
-    `${FORECAST_URL}?${params}`, 'storm forecast', location, 'hourly',
-  );
+  // A question that states its own window ("from 2026-12-17T00:00Z") is
+  // answered for that window, past or future, in UTC. The forecast service
+  // holds about three months back; older dates come from the archive.
+  let url = `${FORECAST_URL}?${params}`;
+  if (startIso) {
+    const from = new Date(startIso);
+    const to = new Date(from.getTime() + (span - 1) * 3_600_000);
+    params.delete('forecast_days');
+    params.set('start_date', from.toISOString().slice(0, 10));
+    params.set('end_date', to.toISOString().slice(0, 10));
+    params.set('timezone', 'UTC');
+    url = `${Date.now() - from.getTime() > 80 * 86_400_000 ? ARCHIVE_URL : FORECAST_URL}?${params}`;
+  }
+  const { body, source, degraded, attribution } = startIso
+    ? { body: await fetchJson(url, 'storm window'), source: 'Open-Meteo' }
+    : await fetchWithFallback(url, 'storm forecast', location, 'hourly');
   const h = body.hourly;
   if (!h?.time?.length) throw new WeatherLookupError(`no forecast data returned for '${input}'`);
 
@@ -586,7 +641,7 @@ export async function fetchStormRisk(input, hours = 48) {
   // the next `hours` hours rather than `hours` hours from midnight — which
   // previously reported peak gusts that had already happened.
   const offsetMs = (body.utc_offset_seconds ?? 0) * 1000;
-  const localNowIso = new Date(Date.now() + offsetMs).toISOString().slice(0, 13);
+  const localNowIso = startIso ? startIso.slice(0, 13) : new Date(Date.now() + offsetMs).toISOString().slice(0, 13);
   let start = h.time.findIndex((t) => t.slice(0, 13) >= localNowIso);
   if (start < 0) start = 0;
   const end = Math.min(start + span, h.time.length);

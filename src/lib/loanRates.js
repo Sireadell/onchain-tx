@@ -74,7 +74,9 @@ function isoDate(us) {
 
 export function parsePmms(csv) {
   const rows = String(csv).split(/\r?\n/).slice(1)
-    .map((line) => line.split(','))
+    // Freddie Mac started quoting every field, which left only the unquoted
+    // rows up to 2022 readable.
+    .map((line) => line.replace(/"/g, '').split(','))
     .map((c) => ({ date: isoDate(c[0]), pmms30: num(c[1]), pmms15: num(c[3]), pmms51: num(c[5]) }))
     .filter((r) => r.date && r.pmms30 !== null);
   if (rows.length < 2) throw new LoanRatesUpstreamError('the Freddie Mac file had no readable rates');

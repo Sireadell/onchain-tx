@@ -60,6 +60,20 @@ const FORCE_TEXT = {
   10: 'storm', 11: 'violent storm', 12: 'hurricane force',
 };
 
+// A window the question states itself: "from 2026-12-17T00:00Z", or
+// "from 2024-11-02 to 2024-11-04".
+export function statedWindow(text) {
+  const span = /\bfrom\s+(20\d\d-\d\d-\d\d)\s+(?:to|until|through)\s+(20\d\d-\d\d-\d\d)\b/i.exec(text);
+  if (span) {
+    const hours = (Date.parse(span[2]) - Date.parse(span[1])) / 3_600_000 + 24;
+    return hours > 0 && hours <= 384 ? { startIso: `${span[1]}T00:00:00Z`, hours } : null;
+  }
+  const from = /\bfrom\s+(20\d\d-\d\d-\d\d)T(\d\d:\d\d)(?::\d\d)?\s*(?:Z|UTC)/i.exec(text);
+  if (!from) return null;
+  const n = /\b(\d{1,3})[\s-]*hours?\b/i.exec(text);
+  return { startIso: `${from[1]}T${from[2]}:00Z`, hours: n ? Number(n[1]) : 24 };
+}
+
 async function handleStormAlert(req, res) {
   const params = req.method === 'GET' ? req.query : req.body;
   const rawLocation = firstUsableValue(params?.location, params?.query, params?.q, params?.question);
@@ -92,11 +106,20 @@ async function handleStormAlert(req, res) {
   // current rank-1 STORM_ALERT miner defaults to 24h when a question states
   // no window, and a graded reference answer built on a shorter window
   // reads a different peak gust than ours would over 48h.
-  const hours = Number.isFinite(explicitHours) && explicitHours > 0 ? explicitHours : (parsed?.hours ?? 24);
+  const windowHours = /\bwindow:?\s+(\d{1,3})\s*hours?\b/i.exec(text)?.[1];
+  const hours = Number.isFinite(explicitHours) && explicitHours > 0 ? explicitHours : (parsed?.hours ?? (Number(windowHours) || 24));
 
+  // What a published bulletin says is not something a wind forecast can
+  // answer, and reading its long zone names as a town picked places at
+  // random. The refusal is handed to the search-backed fallback.
+  if (/\bbulletin\b|\bNWS\b|(?:Warning|Advisory|Watch)\s+(?:for|issued)\b/.test(text)) {
+    return respondUnusableInput(res, 'This asks what a published weather bulletin says, which the wind forecast used here does not carry.');
+  }
+
+  const stated = statedWindow([text, fallbackText].filter(Boolean).join(' '));
   let result;
   try {
-    result = await withQuestionFallback((candidate) => fetchStormRisk(candidate, hours), text, fallbackText);
+    result = await withQuestionFallback((candidate) => fetchStormRisk(candidate, stated?.hours ?? hours, { startIso: stated?.startIso }), text, fallbackText);
   } catch (err) {
     if (err instanceof WeatherLookupError) {
       return respondUnusableInput(
@@ -154,7 +177,9 @@ async function handleStormAlert(req, res) {
   // summary field to roughly 80 words after the facts — trimmed from the
   // sentence a text grader reads, not removed from the response.
   const summary = [
-    lead,
+    stated
+      ? `${result.name}, ${result.window_start} to ${result.window_end} UTC: the storm risk is ${result.risk.toLowerCase()}.`
+      : lead,
     `Scored ${result.risk_score} on a scale of 0 to 1 (${RISK_TEXT[result.risk]}).`,
     `Gusts: peak gusts of ${windTriple(result.peak_gust_kmh)} around ${result.peak_gust_time}, which is Beaufort force ${result.beaufort_force}, a ${FORCE_TEXT[result.beaufort_force]}.`,
     result.max_wind_speed_kmh != null ? `Sustained wind: up to ${windTriple(result.max_wind_speed_kmh)}${result.wind_direction ? `, prevailing from the ${result.wind_direction}` : ''}.` : null,

@@ -19,6 +19,7 @@ import { searchWeb, hasWebSearchProvider, WebSearchError } from '../lib/webSearc
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
 import { searchNews } from '../lib/googleNews.js';
+import { officialNews } from '../lib/officialNews.js';
 
 const router = Router();
 
@@ -92,6 +93,13 @@ function placeAfterSubject(topic) {
 
 export function extractTopic(raw) {
   let text = String(raw).trim().slice(0, MAX_TOPIC_CHARS).replace(/[{}[\]"“”]/g, ' ').replace(/\s+/g, ' ').trim();
+  // Conversational openings and endings are not part of the subject.
+  text = text
+    .replace(/^(?:what[’']?s|what\s+is)\s+(?:going\s+on|happening|new)\s+(?:in|with)\s+(?:the\s+)?/i, '')
+    .replace(/^show\s+me\s+(?:the\s+)?(?:most\s+recent|latest)\s+(?:news\s+)?headlines?\s+(?:related\s+to|about|on)\s+/i, '')
+    .replace(/\s+lately(?=\s*[?.!]*$)/i, '')
+    .replace(/^(?:identify|give(?:\s+me)?|show(?:\s+me)?|what\s+is)\s+(?:the\s+)?([A-Z]\w*)[’']s\s+headline\s+(?:about|on)\s+(?:the\s+)?/, '$1 ')
+    .replace(/^Identify\s+([A-Z]\w*)[’']s\s+headline\s+(?:about|on)\s+(?:the\s+)?/i, '$1 ');
   const counted = extractCount(text);
   text = counted.rest.replace(/\s+/g, ' ').trim();
   const { window, rest } = extractWindow(text);
@@ -274,6 +282,20 @@ async function handleNewsHeadlines(req, res) {
       res,
       'I cannot list headlines because no topic was supplied. Pass the topic as the topic parameter and I will return current headlines about it.',
     );
+  }
+
+  const official = await officialNews(rawTopic);
+  if (official) {
+    return res.json({
+      topic: String(rawTopic).slice(0, MAX_TOPIC_CHARS),
+      count: official.headlines.length,
+      source: official.source,
+      answer: official.answer,
+      summary: official.answer,
+      headlines: official.headlines,
+      status: 'ok',
+      confidence: 0.9,
+    });
   }
 
   let { topic, label, window, count: askedCount } = extractTopic(rawTopic);

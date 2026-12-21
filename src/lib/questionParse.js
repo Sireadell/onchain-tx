@@ -177,6 +177,9 @@ export function parseCoordinates(text) {
     if (inRange(latitude, longitude)) return { latitude, longitude };
   }
 
+  const pair = /\bcoord(?:inate)?s?\b[\s:=(]*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/i.exec(text);
+  if (pair && inRange(Number(pair[1]), Number(pair[2]))) return { latitude: Number(pair[1]), longitude: Number(pair[2]) };
+
   const lat = LABELLED_LAT_RE.exec(text);
   const lon = LABELLED_LON_RE.exec(text);
   if (!lat || !lon) return null;
@@ -375,6 +378,9 @@ export function locationCandidates(text) {
   for (const candidate of splitTrailingRegion(raw)) push(candidate);
 
   for (const place of possessivePlaces) push(place);
+  // "in Helsinki during the first 24 hours": the place ends where the time
+  // clause starts.
+  if (prepositional) push(prepositional[1].split(/\s+(?:during|from|between|as)\s+/i)[0]);
   if (prepositional) push(prepositional[1]);
   // The same phrase with the time window cut off, and with no capital
   // letter required. "storm risk in beijing over the next 48 hours" only
@@ -427,7 +433,7 @@ export function parseWhen(text, now = new Date()) {
   if (/\b(?:today|tonight|right now|currently|at the moment)\b/.test(t)) {
     return { label: /tonight/.test(t) ? 'tonight' : 'today', startDay: 0, days: 1, hours: 24 };
   }
-  if (/\b(?:this|the|over the)\s+weekend\b/.test(t)) {
+  if (/\b(?:this|the|over the)\s+(?:coming\s+|upcoming\s+)?weekend\b/.test(t)) {
     // Saturday is day 6 in JS's 0-Sunday week; count forward to the next one,
     // and treat an in-progress weekend as starting today rather than skipping
     // to the following week.
