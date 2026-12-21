@@ -22,6 +22,7 @@ import { checkShopifyStock } from '../lib/shopifyStock.js';
 import { checkAppleStore } from '../lib/appleStore.js';
 import { captionImage } from '../lib/imageCaption.js';
 import { lookupEntity } from '../lib/entityRegistry.js';
+import { asksHeadcount, headcountAnswer, BTS_SOURCE } from '../lib/btsHeadcount.js';
 import { resolveMx } from 'node:dns/promises';
 import { chemicalAsked, lookupChemical, chemicalSentence } from '../lib/pubchem.js';
 
@@ -123,6 +124,10 @@ export const b2bIdentityRouter = Router();
 b2bIdentityRouter.use(async (req, res, next) => {
   const params = (req.method === 'GET' ? req.query : req.body) ?? {};
   const text = collectInput(params, ['company', 'domain', 'name', 'email', 'organization', 'business']);
+  if (asksHeadcount(text)) {
+    const count = await headcountAnswer(text).catch(() => null);
+    if (count) return res.json({ status: 'ok', answer: count.summary, confidence: 0.9, ...count, source: BTS_SOURCE, checked_at: new Date().toISOString() });
+  }
   const record = process.env.NODE_TEST_CONTEXT ? '' : await registryFacts(text).catch(() => '');
   const send = res.json.bind(res);
   // The model filled in made-up LEI codes when asked for one.

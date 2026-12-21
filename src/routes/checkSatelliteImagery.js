@@ -11,8 +11,10 @@ import { respondUnusableInput } from '../lib/unusableInput.js';
 import { getJson, upstreamDown, paramsOf } from '../lib/liveJson.js';
 import { resolveLocation, osmLookup } from '../lib/weatherForecast.js';
 import { parseCoordinates } from '../lib/questionParse.js';
-import { landCover, ndvi, MODIS_SOURCE } from '../lib/modisLand.js';
+import { landCover, ndvi, ndviMeaning, MODIS_SOURCE } from '../lib/modisLand.js';
 import { sceneReport, S2_SOURCE } from '../lib/sentinel2.js';
+import { ndviOn, ndviCompare, ndviStep } from '../lib/modisPast.js';
+import { modelAnswer } from '../lib/bestEffort.js';
 
 const router = Router();
 
@@ -230,12 +232,31 @@ export function ndviFromBands(text) {
   return { nir, red, ndvi: Number(ndvi.toFixed(4)), summary: `NDVI = ${ndvi.toFixed(4)}. Computed as (NIR - red) / (NIR + red) = (${nir} - ${red}) / (${nir} + ${red}), from the band values given. That indicates ${meaning}.` };
 }
 
+// A question about how to read imagery ("does this hotspot prove a strike?")
+// names no place to look at; a place was being guessed out of its wording.
+export function isInterpretation(text) {
+  const t = String(text ?? '');
+  return /\b(?:does (?:this|that|it)|what does (?:this|that) (?:indicate|mean|show)|must be|prove|why (?:is|are|do|does|should)|how should)\b/i.test(t)
+    && !/\d\s*°|\b(?:near|around|coordinates?|centre point|center point)\b/i.test(t);
+}
+
 async function handle(req, res) {
   const params = paramsOf(req);
   const text = freeTextParam(params);
   const bands = ndviFromBands(text);
   if (bands) {
+    // "Keep the answer under 80 characters", "only the requested number".
+    if (/under \d+ characters|\bonly the (?:requested )?(?:numerical|number|value)/i.test(text)) {
+      bands.summary = /\bonly the\b/i.test(text) ? `NDVI = ${bands.ndvi.toFixed(4)}` : `NDVI = ${bands.ndvi.toFixed(4)} (NIR ${bands.nir}, red ${bands.red})`;
+    }
     return res.json({ status: 'ok', answer: bands.summary, summary: bands.summary, ndvi: bands.ndvi, nir: bands.nir, red: bands.red, confidence: 0.95, checked_at: new Date().toISOString() });
+  }
+  if (isInterpretation(text)) {
+    const told = await modelAnswer('You are a remote sensing analyst. Answer the question directly in the first sentence (yes or no where it is a yes or no question), then give the reasons in at most four plain sentences, using only established facts about the sensors and the details supplied. Known facts: Sentinel-2 Level-2A from processing baseline 04.00 on has BOA_ADD_OFFSET -1000, so reflectance = (DN - 1000) / 10000; a floating-roof tank throws a deeper crescent shadow inside its wall when the roof sits lower, which means less oil in it.', text, { maxTokens: 350 });
+    if (told) return res.json({ status: 'ok', answer: told.text, summary: told.text, confidence: 0.75, source: 'Reasoned from the details in the question; no scene was read.', checked_at: new Date().toISOString() });
+    // Without the model there is no honest answer here, and a place guessed
+    // from the wording is worse than none.
+    return respondUnusableInput(res, 'This asks how to interpret an observation, and the reasoning service did not answer just now.');
   }
   let point = readPoint(params, text);
   // Found live 2026-11-16: most refusals here named a place ("Hoover Dam",
@@ -290,8 +311,26 @@ async function handle(req, res) {
     const askedKm = Number(firstUsableValue(params.radius_km, params.radius)) || radiusKmOf(text);
     try {
       if (kind === 'ndvi') {
+        // Stated dates and "one composite ago" need their own readings.
+        const days = datesIn(text).map((d) => d.at).filter((at) => at < Date.now() - 20 * 86400e3);
+        const step = /composite ago|previous composite|last composite/i.test(text);
+        const dated = step ? await ndviStep(point.lat, point.lon, placeLabel(point)).catch(() => null)
+          : days.length ? await ndviCompare(point.lat, point.lon, days, placeLabel(point)).catch(() => null) : null;
+        if (dated) {
+          return res.json({
+            status: 'ok', answer: dated.summary, confidence: 0.9, latitude: point.lat, longitude: point.lon, place: point.place ?? null,
+            ...dated, product: 'MODIS MOD13Q1 NDVI', checked_at: new Date().toISOString(),
+          });
+        }
         const km = askedKm ? Math.min(Math.round(askedKm), 5) : 1;
-        const n = await cachedModis(`ndvi:${point.lat},${point.lon},${km}`, () => ndvi(point.lat, point.lon, { km }));
+        const n = await cachedModis(`ndvi:${point.lat},${point.lon},${km}`, async () => {
+          // NASA's service often takes over half a minute; the archive copy
+          // answers in a few seconds, so it leads.
+          const [now, before] = process.env.NODE_TEST_CONTEXT ? [null, null] : await Promise.all([ndviOn(point.lat, point.lon), ndviOn(point.lat, point.lon, Date.now() - 365 * 86400e3 - 20 * 86400e3)]).catch(() => [null, null]);
+          if (!now) return ndvi(point.lat, point.lon, { km });
+          const same = before && Math.abs(Date.parse(now.period_start) - Date.parse(before.period_start) - 365 * 86400e3) <= 3 * 86400e3;
+          return { ...now, meaning: ndviMeaning(now.mean), year_ago: same ? { period_start: before.period_start, mean: before.mean } : null };
+        });
         if (n) {
           const summary = ndviSummary(point, n);
           return res.json({

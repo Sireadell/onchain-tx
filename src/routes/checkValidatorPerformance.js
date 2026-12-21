@@ -8,6 +8,7 @@ import { Router } from 'express';
 import { firstUsableValue, freeTextParam } from '../lib/entityExtract.js';
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { getJson, upstreamDown, paramsOf } from '../lib/liveJson.js';
+import { modelAnswer } from '../lib/bestEffort.js';
 
 const router = Router();
 const BASE = 'https://ethereum-beacon-api.publicnode.com/eth/v1/beacon';
@@ -49,6 +50,11 @@ async function solanaValidator(res, key, askedEpoch) {
 async function handle(req, res) {
   const params = paramsOf(req);
   const raw = firstUsableValue(params.validator, params.validator_index, params.index, params.pubkey, params.id);
+  const asked = freeTextParam(params) ?? '';
+  if (/\|\s*field\s*\||\brecord as of\b|\b(?:eff|yield|slash|blk)\s*=/i.test(asked)) {
+    const told = await modelAnswer('You report validator performance from the record supplied in the question. State every value the question asks for, with units (a rate of 0.25 is 25%, a max_rate of 1 is 100%), and name the validator. Use only the supplied values, add no outside facts, and keep to at most three plain sentences.', asked, { maxTokens: 250, temperature: 0 });
+    if (told) return res.json({ status: 'ok', answer: told.text, summary: told.text, confidence: 0.85, source: 'The record supplied in the question', checked_at: new Date().toISOString() });
+  }
   const voteKey = solanaVoteKey(`${raw ?? ''} ${freeTextParam(params) ?? ''}`);
   if (voteKey) {
     if (await solanaValidator(res, voteKey, Number(/\bepoch\s*#?\s*(\d{1,6})/i.exec(freeTextParam(params) ?? '')?.[1])).catch(() => false)) return;

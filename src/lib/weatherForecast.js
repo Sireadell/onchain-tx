@@ -405,7 +405,8 @@ export async function resolveLocation(input) {
     const url = `${GEOCODE_URL}?name=${encodeURIComponent(candidate)}&count=1&format=json`;
     let body;
     try {
-      body = await fetchJson(url, 'geocoding');
+      // One retry: a single dropped lookup made real towns read as unknown.
+      body = await fetchJson(url, 'geocoding').catch(() => fetchJson(url, 'geocoding'));
     } catch (err) {
       // A geocoder outage must not be reported as "no such place" — that
       // would blame the caller's input for our upstream being down.

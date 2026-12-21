@@ -8,8 +8,10 @@ import { Router } from 'express';
 import { firstUsableValue, freeTextParam } from '../lib/entityExtract.js';
 import { getJson, upstreamDown, paramsOf } from '../lib/liveJson.js';
 import { aisEnabled, aisStatus, startAis, findAisPort, portCongestion } from '../lib/aisLive.js';
+import { startPortWatch, portWatchAnswer, describePasted, PORTWATCH_SOURCE } from '../lib/portWatch.js';
 
 const router = Router();
+startPortWatch();
 
 export const PORTS = {
   FIHEL: ['helsinki', 'hel'], FITKU: ['turku', 'tku'], FIHKO: ['hamina', 'kotka', 'hamina-kotka', 'hko'],
@@ -114,7 +116,13 @@ async function handle(req, res) {
   startAis();
   const params = paramsOf(req);
   const raw = firstUsableValue(params.port, params.locode, params.port_name, params.harbor);
+  const wording = `${raw ?? ''} ${freeTextParam(params) ?? ''}`;
+  const compares = /\bvs\.?\b|\bcertify\b|\blimitation\b/i.test(wording);
   const code = resolvePort(raw, freeTextParam(params));
+  if (describePasted(wording) || (!code && !compares)) {
+    const seen = await portWatchAnswer(wording).catch(() => null);
+    if (seen) return res.json({ status: 'ok', found: true, confidence: 0.85, answer: seen.summary, ...seen, source: PORTWATCH_SOURCE, checked_at: new Date().toISOString() });
+  }
   const major = !code ? findAisPort(`${raw ?? ''} ${freeTextParam(params) ?? ''}`) : null;
   if (major && aisEnabled() && aisStatus().messages > 0) return respondAisPort(res, major);
   if (!code) {

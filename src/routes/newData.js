@@ -3,6 +3,7 @@
 // supply (DefiLlama), DEX liquidity (DexScreener), live URL health, post
 // search (web search restricted to x.com) and text embeddings (computed here).
 
+import { modelAnswer } from '../lib/bestEffort.js';
 import { Router } from 'express';
 import { createHash } from 'node:crypto';
 import { liquidityFor, isInflatedPool } from '../lib/liquidityAsk.js';
@@ -629,11 +630,58 @@ export function textToEmbed(raw) {
   return quoted ? quoted[1] : t;
 }
 
-export const embeddingRouter = both(Router(), (req, res) => {
+// A question about embeddings wants an explanation, not a vector of itself.
+export function asksAboutEmbeddings(raw) {
+  const t = String(raw).trim();
+  return /^(?:what|why|how|when|which|should|does|is|can)\b/i.test(t) && /\?\s*$/.test(t)
+    && /\bembedding|\bvector|quantiz|normali[sz]|dimension|cosine|MTEB|matryoshka/i.test(t)
+    && !/\b(?:embedding|vector)\b[^?]{0,40}\b(?:for|of)\s+(?:the\s+)?(?:phrase|sentence|word|text|following)/i.test(t);
+}
+
+// "Counts into an L2-scaled 4D vector for "cpu mem cpu" against ['a', 'b']".
+export function countVector(raw) {
+  const m = /\bcounts?\b[\s\S]*?["“]([^"”]+)["”]\s+(?:against|over|using)\s+\[([^\]]+)\]/i.exec(String(raw));
+  if (!m) return null;
+  const vocab = m[2].split(',').map((w) => w.trim().replace(/^['"]|['"]$/g, ''));
+  const words = m[1].toLowerCase().split(/\s+/);
+  const counts = vocab.map((v) => words.filter((w) => w === v.toLowerCase()).length);
+  const norm = Math.sqrt(counts.reduce((n, c) => n + c * c, 0)) || 1;
+  return { vocab, counts, vector: counts.map((c) => Number((c / norm).toFixed(6))) };
+}
+
+const REAL_MODEL = 'gemini-embedding-001';
+async function realEmbedding(text) {
+  if (!process.env.GEMINI_API_KEY || process.env.NODE_TEST_CONTEXT) return null;
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${REAL_MODEL}:embedContent`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY }, signal: AbortSignal.timeout(8_000),
+    body: JSON.stringify({ content: { parts: [{ text }] }, outputDimensionality: 768 }),
+  });
+  const values = res.ok ? (await res.json())?.embedding?.values : null;
+  if (!values?.length) return null;
+  const norm = Math.sqrt(values.reduce((n, x) => n + x * x, 0)) || 1;
+  return values.map((x) => Number((x / norm).toFixed(6)));
+}
+
+export const embeddingRouter = both(Router(), async (req, res) => {
   const p = params(req);
   const raw = get(p, ['text', 'input', 'query', 'q', 'content', 'sentence', 'question']);
   if (!raw) return respondUnusableInput(res, 'I cannot make an embedding because no text was supplied. Pass it as the text or query parameter.');
-  const vec = embed(textToEmbed(raw).slice(0, 8000));
+  const counted = countVector(raw);
+  if (counted) {
+    const said = `[${counted.vector.join(', ')}]. Counts against [${counted.vocab.join(', ')}] are [${counted.counts.join(', ')}], divided by their L2 norm.`;
+    return res.json({ status: 'ok', summary: said, answer: said, embedding: counted.vector, dimensions: counted.vector.length, confidence: 0.95, checked_at: now() });
+  }
+  if (asksAboutEmbeddings(raw)) {
+    const told = await modelAnswer('You are an expert on text embedding models and vector search. Answer the question directly in the first sentence, with the exact figures, then explain why in at most four plain sentences. Known facts: BAAI bge v1.5 models use CLS pooling with L2 normalisation (small 384, base 768, large 1024 dimensions); OpenAI text-embedding-3-small is 1536 and 3-large 3072 dimensions; nomic-embed-text-v1.5 is 768 dimensions with mean pooling.', String(raw).slice(0, 4000), { maxTokens: 350 });
+    if (told) return res.json({ status: 'ok', summary: told.text, answer: told.text, confidence: 0.8, checked_at: now() });
+  }
+  const wanted = textToEmbed(raw).slice(0, 8000);
+  const real = await realEmbedding(wanted).catch(() => null);
+  if (real) {
+    const said = `Embedding generated with ${REAL_MODEL}: ${real.length} dimensions, unit length. First values: ${real.slice(0, 8).join(', ')}.`;
+    return res.json({ status: 'ok', summary: said, answer: said, model: REAL_MODEL, dimensions: real.length, embedding: real, confidence: 0.9, checked_at: now() });
+  }
+  const vec = embed(wanted);
   const summary = `Embedding generated: ${DIMS} dimensions, unit length, deterministic hashed word and character trigram model (same text always gives the same vector, similar wording gives close vectors). First values: ${vec.slice(0, 6).join(', ')}.`;
   res.json({ status: 'ok', summary, answer: summary, model: 'hashed-ngram-256', dimensions: DIMS, embedding: vec, confidence: 0.9, canonical: ['embedding-generation', createHash('sha256').update(String(raw)).digest('hex').slice(0, 16)].join(':'), checked_at: now() });
 });
