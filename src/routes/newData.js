@@ -674,6 +674,9 @@ export const embeddingRouter = both(Router(), async (req, res) => {
   if (asksAboutEmbeddings(raw)) {
     const told = await modelAnswer('You are an expert on text embedding models and vector search. Answer the question directly in the first sentence, with the exact figures, then explain why in at most four plain sentences. Known facts: BAAI bge v1.5 models use CLS pooling with L2 normalisation (small 384, base 768, large 1024 dimensions); OpenAI text-embedding-3-small is 1536 and 3-large 3072 dimensions; nomic-embed-text-v1.5 is 768 dimensions with mean pooling.', String(raw).slice(0, 4000), { maxTokens: 350 });
     if (told) return res.json({ status: 'ok', summary: told.text, answer: told.text, confidence: 0.8, checked_at: now() });
+    // A list of numbers does not answer a question, so without the model it is searched.
+    const found = hasWebSearchProvider() ? await searchWeb(String(raw).slice(0, 400), { budgetMs: 7_000 }).catch(() => null) : null;
+    if (found?.answer) return res.json({ status: 'ok', summary: found.answer, answer: found.answer, confidence: 0.6, checked_at: now() });
   }
   const wanted = textToEmbed(raw).slice(0, 8000);
   const real = await realEmbedding(wanted).catch(() => null);

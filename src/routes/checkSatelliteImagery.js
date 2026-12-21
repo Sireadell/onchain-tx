@@ -237,7 +237,7 @@ export function ndviFromBands(text) {
 export function isInterpretation(text) {
   const t = String(text ?? '');
   return /\b(?:does (?:this|that|it)|what does (?:this|that) (?:indicate|mean|show)|must be|prove|why (?:is|are|do|does|should)|how should)\b/i.test(t)
-    && !/\d\s*°|\b(?:near|around|coordinates?|centre point|center point)\b/i.test(t);
+    && !/\d\s*°|\b(?:coordinates?|[Cc]entre point|[Cc]enter point)\b|\b(?:near|around)\s+(?:the\s+)?(?:[A-Z]|-?\d)/.test(t);
 }
 
 async function handle(req, res) {

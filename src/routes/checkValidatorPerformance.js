@@ -55,6 +55,13 @@ async function handle(req, res) {
     const told = await modelAnswer('You report validator performance from the record supplied in the question. State every value the question asks for, with units (a rate of 0.25 is 25%, a max_rate of 1 is 100%), and name the validator. Use only the supplied values, add no outside facts, and keep to at most three plain sentences.', asked, { maxTokens: 250, temperature: 0 });
     if (told) return res.json({ status: 'ok', answer: told.text, summary: told.text, confidence: 0.85, source: 'The record supplied in the question', checked_at: new Date().toISOString() });
   }
+  // The record is still readable when the model is not available.
+  const fields = [...asked.matchAll(/\|\s*(\w+)\s*\|\s*([^|\n]+?)\s*(?=\|)|\b(\w+)=([\w.%]+)/g)]
+    .map((m) => [m[1] ?? m[3], m[2] ?? m[4]]).filter(([k, v]) => k !== 'field' && !/^-+$/.test(v));
+  if (fields.length >= 3) {
+    const said = `From the record supplied: ${fields.map(([k, v]) => `${k.replace(/_/g, ' ')} ${v}${/rate/.test(k) && Number(v) <= 1 ? ` (${Number((Number(v) * 100).toFixed(4))}%)` : ''}`).join(', ')}.`;
+    return res.json({ status: 'ok', answer: said, summary: said, confidence: 0.75, source: 'The record supplied in the question', checked_at: new Date().toISOString() });
+  }
   const voteKey = solanaVoteKey(`${raw ?? ''} ${freeTextParam(params) ?? ''}`);
   if (voteKey) {
     if (await solanaValidator(res, voteKey, Number(/\bepoch\s*#?\s*(\d{1,6})/i.exec(freeTextParam(params) ?? '')?.[1])).catch(() => false)) return;

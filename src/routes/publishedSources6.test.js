@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isInterpretation } from './checkSatelliteImagery.js';
 import { asksAboutEmbeddings, countVector } from './newData.js';
+import { looksLikeSourcelessRequest } from './checkTextSummarization.js';
 import { shift, matchCarrier, readMonths } from '../lib/btsHeadcount.js';
 import { describePasted, describePort, describeSpan, portNamed } from '../lib/portWatch.js';
 
@@ -39,4 +40,10 @@ test('airline staff rows are read by carrier and month', () => {
   assert.equal(matchCarrier('Acme Ltd', [['Kalitta Air', 'KAQ']]), null);
   const months = readMonths('<td>1</td><td>2014</td><td>985</td><td>26</td><td>1,011</td>', 2014);
   assert.equal(months.get(1).total, 1011);
+});
+
+test('short text to summarise is not treated as missing', () => {
+  assert.equal(looksLikeSourcelessRequest('Summarize keeping who decided: The manager approved the budget, the designer chose the layout, and the client must approve.'), false);
+  assert.equal(looksLikeSourcelessRequest('Summarize the latest news on interest rates.'), true);
+  assert.equal(isInterpretation('Shadows inside six tanks, no foam residue around the bunds. What does this indicate?'), true);
 });

@@ -30,7 +30,12 @@ export function looksLikeSourcelessRequest(text) {
   if (!t || t.length >= MAX_REQUEST_CHARS || !REQUEST_RE.test(t)) return false;
   // "Summarize this: <pasted passage>" has its source material inline.
   const colon = t.indexOf(':');
-  if (colon >= 0 && t.length - colon > 120) return false;
+  const count = (s) => s.split(/\s+/).filter(Boolean).length;
+  if (colon >= 0 && (t.length - colon > 120 || count(t.slice(colon + 1)) >= 8)) return false;
+  // "Summarise in under 40 words. Mount Everest is ...": the material follows
+  // the first sentence.
+  const first = /[.!?]\s+/.exec(t);
+  if (first && count(t.slice(first.index + first[0].length)) >= 12) return false;
   return true;
 }
 
