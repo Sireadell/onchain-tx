@@ -217,9 +217,26 @@ export function ndviSummary(point, n) {
   return parts.join(' ');
 }
 
+// "NIR=0.232167, red=0.142985": the reflectances are in the question, so the
+// index is computed from them and no place is looked up.
+export function ndviFromBands(text) {
+  const t = String(text ?? '');
+  const band = (names) => new RegExp(`\\b(?:${names})\\b(?:\\s+(?:band|reflectance|value|average|mean))*(?:\\s*\\([^)]*\\))?\\s*(?:=|:|is|of)?\\s*(0?\\.\\d+|\\d{3,5})\\b`, 'i').exec(t)?.[1];
+  const nir = Number(band('NIR|near[- ]infrared|B08|B8A?'));
+  const red = Number(band('red|B04|B4'));
+  if (!Number.isFinite(nir) || !Number.isFinite(red) || nir + red <= 0) return null;
+  const ndvi = (nir - red) / (nir + red);
+  const meaning = ndvi >= 0.6 ? 'dense vegetation' : ndvi >= 0.2 ? 'sparse to moderate vegetation' : 'bare ground, water or built surfaces';
+  return { nir, red, ndvi: Number(ndvi.toFixed(4)), summary: `NDVI = ${ndvi.toFixed(4)}. Computed as (NIR - red) / (NIR + red) = (${nir} - ${red}) / (${nir} + ${red}), from the band values given. That indicates ${meaning}.` };
+}
+
 async function handle(req, res) {
   const params = paramsOf(req);
   const text = freeTextParam(params);
+  const bands = ndviFromBands(text);
+  if (bands) {
+    return res.json({ status: 'ok', answer: bands.summary, summary: bands.summary, ndvi: bands.ndvi, nir: bands.nir, red: bands.red, confidence: 0.95, checked_at: new Date().toISOString() });
+  }
   let point = readPoint(params, text);
   // Found live 2026-11-16: most refusals here named a place ("Hoover Dam",
   // "Austin, Texas") or wrote "47.6062° N, 122.3321° W". The weather

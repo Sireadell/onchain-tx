@@ -21,6 +21,8 @@ import { checkClaim } from '../lib/purchaseClaim.js';
 import { checkShopifyStock } from '../lib/shopifyStock.js';
 import { checkAppleStore } from '../lib/appleStore.js';
 import { captionImage } from '../lib/imageCaption.js';
+import { lookupEntity } from '../lib/entityRegistry.js';
+import { resolveMx } from 'node:dns/promises';
 import { chemicalAsked, lookupChemical, chemicalSentence } from '../lib/pubchem.js';
 
 const PLAIN = ' Reply in plain prose with no markdown headings, bold text, bullet symbols or citation markers, and no preamble such as "Sure" or "Here is". '
@@ -75,12 +77,62 @@ export const keywordExtractionRouter = judge({
   emptyHint: 'I cannot extract keywords because no text was supplied. Pass the text as the text or query parameter.',
 });
 
-export const b2bIdentityRouter = judge({
+const b2bJudge = judge({
   intent: 'B2B_IDENTITY_ENRICHMENT', canonical: 'b2b-identity-enrichment',
   role: 'You enrich a business identity from public knowledge.',
   task: 'For the company, domain or person named, state the legal or common name, what the business does, its industry, headquarters country, approximate size or founding year if well known, and its official website domain. Mark any field you are not confident about as "unverified" rather than guessing.',
   keys: ['company', 'domain', 'name', 'email', 'organization', 'business'],
   emptyHint: 'I cannot enrich a business identity because no company, domain or name was supplied. Pass it as the company or query parameter.',
+});
+
+const LEGAL_NAME_RE = /\b([A-Z][\w&.'-]*(?:[\s-]+(?:[A-Z0-9][\w&.'-]*|-|of|and|de)){0,6}?[\s,]+(?:ApS|A\/S|AG|LLC|GmbH|SCS|SA|S\.A\.|Ltd\.?|Limited|Inc\.?|PLC|plc|B\.V\.|AB|Oyj?|SE))(?![\w])/;
+const DOMAIN_RE = /\b((?:[a-z0-9-]+\.)+(?:com|net|org|io|co|de|dk|fr|jp|uk|eu|ch|se|fi|nl|it|es))\b/i;
+
+// Facts a register and the mail system hold, so the reply states a real LEI
+// and address where the model could only say "unverified" or invent one.
+export async function registryFacts(text) {
+  const domain = DOMAIN_RE.exec(text)?.[1]?.toLowerCase() ?? null;
+  // Only a full legal name is looked up, and only an exact match is used. A
+  // web address alone matched whichever branch the register listed first.
+  const name = LEGAL_NAME_RE.exec(text)?.[1]?.trim() ?? null;
+  const plain = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+  const facts = [];
+  const tries = name && name.length > 2 ? [name] : [];
+  for (const wanted of tries) {
+    const found = await lookupEntity(wanted).catch(() => null);
+    const lead = found?.matches?.find((m) => plain(m.legal_name).length > 3
+      && plain(wanted).endsWith(plain(m.legal_name)));
+    if (lead) {
+      facts.push(`GLEIF register: ${lead.legal_name}, LEI ${lead.lei}, ${lead.registered_as ? `registry number ${lead.registered_as}, ` : ''}jurisdiction ${lead.jurisdiction ?? 'not stated'}, headquarters ${lead.headquarters_address ?? 'not stated'}, entity status ${lead.entity_status ?? 'not stated'}.`);
+      break;
+    }
+  }
+  if (domain) {
+    // A lookup that fails says nothing; it is not proof of no mail.
+    const mx = await resolveMx(domain).catch(() => []);
+    if (mx.length) facts.push(`MX status: ${domain} receives mail (${mx.sort((a, b) => a.priority - b.priority).slice(0, 2).map((m) => m.exchange).join(', ')}).`);
+  }
+  return facts.join(' ');
+}
+
+export const b2bIdentityRouter = Router();
+b2bIdentityRouter.use(async (req, res, next) => {
+  const params = (req.method === 'GET' ? req.query : req.body) ?? {};
+  const text = collectInput(params, ['company', 'domain', 'name', 'email', 'organization', 'business']);
+  const record = process.env.NODE_TEST_CONTEXT ? '' : await registryFacts(text).catch(() => '');
+  if (record) {
+    params.public_record = record;
+    const send = res.json.bind(res);
+    res.json = (body) => {
+      if (body && typeof body.summary === 'string') {
+        body.summary = `${record} ${body.status === 'ok' ? body.summary : ''}`.trim();
+        body.answer = body.summary;
+        body.status = 'ok';
+      }
+      return send(body);
+    };
+  }
+  return b2bJudge(req, res, next);
 });
 
 const socialBotJudge = judge({

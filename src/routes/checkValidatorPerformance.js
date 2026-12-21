@@ -17,15 +17,43 @@ export function parseValidatorId(value, text) {
   const raw = String(firstUsableValue(value) ?? '').trim();
   if (/^\d{1,9}$/.test(raw)) return raw;
   if (/^0x[0-9a-fA-F]{96}$/.test(raw)) return raw.toLowerCase();
-  const m = String(text ?? '').match(/\b(0x[0-9a-fA-F]{96})\b|\bvalidator\s*(?:index\s*)?#?\s*(\d{1,9})\b/i);
+  const m = String(text ?? '').match(/\b(0x[0-9a-fA-F]{96})\b|\bvalidator\s*(?:index\s*)?[#`'"]?\s*(\d{1,9})\b/i);
   return m ? (m[1] ? m[1].toLowerCase() : m[2]) : null;
 }
 
 export const gwei = (s) => Number(s) / 1e9;
 
+const SOLANA_RPC = 'https://api.mainnet-beta.solana.com';
+
+export function solanaVoteKey(text) {
+  const t = String(text ?? '');
+  if (!/solana|vote account/i.test(t)) return null;
+  return /(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])/.exec(t)?.[0] ?? null;
+}
+
+async function solanaValidator(res, key) {
+  const reply = await fetch(SOLANA_RPC, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, signal: AbortSignal.timeout(10_000),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'getVoteAccounts', params: [{ votePubkey: key, keepUnstakedDelinquents: true }] }),
+  }).then((r) => r.json());
+  const current = reply?.result?.current?.[0];
+  const hit = current ?? reply?.result?.delinquent?.[0];
+  if (!hit) return false;
+  const stake = hit.activatedStake / 1e9;
+  const [epoch, credits, previous] = hit.epochCredits?.at(-1) ?? [];
+  const summary = `Solana vote account ${hit.votePubkey} is ${current ? 'active (not delinquent)' : 'delinquent'}: commission ${hit.commission}%, activated stake ${stake.toFixed(2)} SOL, last vote at slot ${hit.lastVote}${epoch !== undefined ? `, ${credits - previous} vote credits so far in epoch ${epoch}` : ''}. Node identity ${hit.nodePubkey}. Source: Solana mainnet getVoteAccounts.`;
+  res.json({ status: 'ok', summary, answer: summary, confidence: 0.9, active: Boolean(current), commission: hit.commission, activated_stake_sol: stake, source: 'Solana mainnet RPC', checked_at: new Date().toISOString() });
+  return true;
+}
+
 async function handle(req, res) {
   const params = paramsOf(req);
   const raw = firstUsableValue(params.validator, params.validator_index, params.index, params.pubkey, params.id);
+  const voteKey = solanaVoteKey(`${raw ?? ''} ${freeTextParam(params) ?? ''}`);
+  if (voteKey) {
+    if (await solanaValidator(res, voteKey).catch(() => false)) return;
+    return respondUnusableInput(res, `No current or delinquent Solana vote account ${voteKey} was returned by Solana mainnet just now.`);
+  }
   const id = parseValidatorId(raw, freeTextParam(params));
   if (!id) return respondUnusableInput(res, `${quoteParam(raw)} is not a validator. Pass a validator index such as 1 or a 0x public key (96 hex characters).`);
   let v;

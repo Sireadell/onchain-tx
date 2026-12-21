@@ -621,11 +621,19 @@ export function embed(text) {
   const n = Math.sqrt(v.reduce((s, x) => s + x * x, 0)) || 1;
   return Array.from(v, (x) => Number((x / n).toFixed(6)));
 }
+// "Generate a vector embedding for the following sentence: 'X'" asks for X.
+export function textToEmbed(raw) {
+  const t = String(raw).trim();
+  if (!/\bembed|\bvector\b/i.test(t)) return t;
+  const quoted = /(?:^|[\s:])["'“‘](.{2,}?)["'”’](?=[\s.?!]*$|[.,?!]\s)/s.exec(t);
+  return quoted ? quoted[1] : t;
+}
+
 export const embeddingRouter = both(Router(), (req, res) => {
   const p = params(req);
   const raw = get(p, ['text', 'input', 'query', 'q', 'content', 'sentence', 'question']);
   if (!raw) return respondUnusableInput(res, 'I cannot make an embedding because no text was supplied. Pass it as the text or query parameter.');
-  const vec = embed(String(raw).slice(0, 8000));
+  const vec = embed(textToEmbed(raw).slice(0, 8000));
   const summary = `Embedding generated: ${DIMS} dimensions, unit length, deterministic hashed word and character trigram model (same text always gives the same vector, similar wording gives close vectors). First values: ${vec.slice(0, 6).join(', ')}.`;
   res.json({ status: 'ok', summary, answer: summary, model: 'hashed-ngram-256', dimensions: DIMS, embedding: vec, confidence: 0.9, canonical: ['embedding-generation', createHash('sha256').update(String(raw)).digest('hex').slice(0, 16)].join(':'), checked_at: now() });
 });

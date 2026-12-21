@@ -60,6 +60,23 @@ export function congestionLevel(inPort, expected) {
   return load < 10 ? 'low' : load < 25 ? 'moderate' : 'high';
 }
 
+const PORT_POINTS = {
+  FIHEL: [60.15, 24.95], FITKU: [60.43, 22.2], FIHKO: [60.45, 26.95], FIKTK: [60.45, 26.95], FIRAU: [61.13, 21.45],
+  FIPOR: [61.6, 21.45], FIKOK: [63.85, 23.0], FIOUL: [65.0, 25.4], FIKEM: [65.7, 24.55], FIUKI: [62.38, 21.2],
+  FIVAA: [63.1, 21.57], FINLI: [60.46, 22.02], FIPRS: [60.3, 25.55],
+};
+
+// Ships reporting "at anchor" (navigation status 1) within 20 km, heard in
+// the last hour, from Fintraffic's open AIS feed. Null when it does not answer.
+async function atAnchor(code) {
+  const point = PORT_POINTS[code];
+  if (!point || process.env.NODE_TEST_CONTEXT) return null;
+  const url = `https://meri.digitraffic.fi/api/ais/v1/locations?latitude=${point[0]}&longitude=${point[1]}&radius=20&from=${Date.now() - 3.6e6}`;
+  const data = await getJson(url, { timeoutMs: 8000 }).catch(() => null);
+  if (!Array.isArray(data?.features)) return null;
+  return data.features.filter((f) => f.properties?.navStat === 1).length;
+}
+
 // Live AIS counts around a major port (only when the worldwide feed is on).
 function respondAisPort(res, p) {
   const c = portCongestion(p);
@@ -138,8 +155,12 @@ async function handle(req, res) {
   }
   const c = congestion(data.portCalls ?? [], code, Date.now());
   const level = congestionLevel(c.inPort, c.expected);
+  const anchored = await atAnchor(code);
+  const asOf = new Date().toISOString();
+  const lead = anchored === null ? '' : `${code}: ${anchored} vessels waiting at anchor, congestion level ${level}, as of ${asOf.slice(0, 16).replace('T', ' ')} UTC. Average anchor wait is not published by this source; ships at berth have stayed ${c.avgStayHours.toFixed(1)} hours on average. `;
   res.json({
-    summary: `${code} has ${c.inPort} vessels in port, ${c.expected} more expected within 24 hours and ${c.departed} departed in the last 24 hours; vessels now in port have stayed ${c.avgStayHours.toFixed(1)} hours on average so far.${c.overdue ? ` ${c.overdue} more were due in the last 24 hours with no arrival reported yet (possibly waiting off the port).` : ''} Congestion is ${level}.`,
+    as_of: asOf,
+    summary: `${lead}${code} has ${c.inPort} vessels in port, ${c.expected} more expected within 24 hours and ${c.departed} departed in the last 24 hours; vessels now in port have stayed ${c.avgStayHours.toFixed(1)} hours on average so far.${c.overdue ? ` ${c.overdue} more were due in the last 24 hours with no arrival reported yet (possibly waiting off the port).` : ''} Congestion is ${level}.`,
     status: 'ok',
     found: true,
     congestion_level: level,
@@ -149,7 +170,8 @@ async function handle(req, res) {
     vessels_in_port: c.inPort,
     arrivals_expected_24h: c.expected,
     departed_24h: c.departed,
-    waiting_at_anchor: c.overdue,
+    waiting_at_anchor: anchored ?? c.overdue,
+    vessels_waiting: anchored,
     avg_stay_hours_so_far: Number(c.avgStayHours.toFixed(1)),
     source: 'Digitraffic port calls (Fintraffic)',
     checked_at: new Date().toISOString(),
