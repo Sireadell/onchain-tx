@@ -135,6 +135,79 @@ async function handleBitcoin(res) {
   });
 }
 
+// A question about one named block is answered from that block, never from the
+// latest one. eth_feeHistory gives the block's base fee and the median tip.
+const HISTORY_RPC = {
+  eth: ['Ethereum', 'https://eth.drpc.org'],
+  base: ['Base', 'https://base.drpc.org'],
+  arbitrum: ['Arbitrum', 'https://arbitrum.drpc.org'],
+  optimism: ['Optimism', 'https://optimism-rpc.publicnode.com'],
+  polygon: ['Polygon', 'https://polygon-bor-rpc.publicnode.com'],
+  avalanche: ['Avalanche', 'https://avalanche-c-chain-rpc.publicnode.com'],
+  gnosis: ['Gnosis', 'https://gnosis-rpc.publicnode.com'],
+  bsc: ['BNB Smart Chain', 'https://bsc-rpc.publicnode.com'],
+};
+
+export function askedBlock(text) {
+  const m = /\bblock\s*(?:number\s*|#\s*|height\s*)?([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{5,})\b/i.exec(String(text ?? ''));
+  return m ? Number(m[1].replace(/,/g, '')) : null;
+}
+
+// "base fee" is a fee term, not the Base chain.
+export const withoutFeeTerms = (text) => String(text ?? '').replace(/\bbase[ -]?(?:fee(?:PerGas)?|gas)\w*/gi, ' ');
+
+function historyChain(params, question) {
+  const t = withoutFeeTerms(params?.chain || question).toLowerCase();
+  if (/\bgnosis\b/.test(t)) return 'gnosis';
+  if (/\b(?:bsc|bnb)\b/.test(t)) return 'bsc';
+  return resolveChainLoose(t)?.key ?? 'eth';
+}
+
+async function handleBlockGas(res, chainKey, block) {
+  const entry = HISTORY_RPC[chainKey];
+  if (!entry) return unavailable(res, chainKey, null);
+  const [label, url] = entry;
+  let base;
+  let tip;
+  try {
+    const reply = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_feeHistory', params: ['0x1', '0x' + block.toString(16), [50]] }),
+      signal: AbortSignal.timeout(8_000),
+    });
+    const body = await reply.json();
+    base = Number(BigInt(body.result.baseFeePerGas[0])) / 1e9;
+    tip = Number(BigInt(body.result.reward[0][0])) / 1e9;
+  } catch (err) {
+    return unavailable(res, label, err);
+  }
+  const total = Number((base + tip).toFixed(9));
+  const summary = `${label} gas price at block ${block}: ${total} gwei (base fee ${Number(base.toFixed(9))} gwei plus median priority fee ${Number(tip.toFixed(9))} gwei). Source: eth_feeHistory for that block.`;
+  return res.json({
+    chain: chainKey,
+    status: 'ok',
+    verdict: 'found',
+    summary,
+    confidence: 1.0,
+    canonical: [chainKey, 'gas_price', total, block].join(':'),
+    gas_price_gwei: total,
+    base_fee_gwei: base,
+    priority_fee_gwei: tip,
+    block_number: block,
+    as_of: new Date().toISOString(),
+  });
+}
+
+// Typical gas used by common token actions, quoted when the question names one.
+function typicalAction(text) {
+  const t = String(text ?? '');
+  if (/\bapprov(?:e|al)\b/i.test(t)) return ['An ERC-20 token approval', 46000];
+  if (/\berc-?20\b[\s\S]*\btransfer\b|\btoken transfer\b/i.test(t)) return ['An ERC-20 token transfer', 65000];
+  if (/\bswap\b/i.test(t)) return ['A token swap on a decentralised exchange', 150000];
+  return null;
+}
+
 async function handleGasPrice(req, res) {
   const params = req.method === 'GET' ? req.query : req.body;
   // "What does a transfer cost on Base right now?" arrives as a question,
@@ -148,12 +221,15 @@ async function handleGasPrice(req, res) {
       'This request does not appear to ask about blockchain gas or transaction fees. Name a supported chain and ask for its gas price or standard transfer cost.',
     );
   }
+  const block = askedBlock(question);
+  if (block) return handleBlockGas(res, historyChain(params, question), block);
+  const chainText = withoutFeeTerms(question);
   const nonEvm = nonEvmChain(params?.chain)
-    ?? (!params?.chain && !resolveChainLoose(question ?? '') ? nonEvmChain(question) : null);
+    ?? (!params?.chain && !resolveChainLoose(chainText) ? nonEvmChain(question) : null);
   if (nonEvm === 'solana') return handleSolana(res);
   if (nonEvm === 'bitcoin') return handleBitcoin(res);
 
-  const chainParam = firstUsableValue(params?.chain, resolveChainLoose(question ?? '')?.key, DEFAULT_CHAIN);
+  const chainParam = firstUsableValue(params?.chain, resolveChainLoose(chainText)?.key, DEFAULT_CHAIN);
 
   const knownChain = resolveChainLoose(chainParam);
   const chain = resolveRpcChainLoose(chainParam);
@@ -248,6 +324,11 @@ async function handleGasPrice(req, res) {
     more.push(`Read at ${chain.label} block ${block_number}.`);
   }
   if (chainId) more.push(`${chain.label} is chain ID ${chainId} and pays gas in ${chain.nativeSymbol}.`);
+  const action = typicalAction(question);
+  if (action && native_price_usd != null) {
+    const [name, units] = action;
+    more.unshift(`${name} uses about ${units} gas, which at this price costs about $${(gas_price_gwei * 1e-9 * units * native_price_usd).toFixed(4)} USD.`);
+  }
   const fullSummary = [summary.slice(0, summary.length - observedAt.length).trim(), ...more, observedAt].join(' ');
 
   res.json({

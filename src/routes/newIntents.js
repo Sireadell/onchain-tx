@@ -133,12 +133,27 @@ const travelDisruptionJudge = judge({
   emptyHint: 'I cannot assess travel disruption because no flight, route or airport was supplied. Pass it as the flight or query parameter.',
 });
 
+// Live FAA and flight status describe today only. A question about another
+// day, or one that hands over its own figures, is left to the judge.
+export function notAboutNow(text, now = new Date()) {
+  const t = String(text ?? '');
+  const today = now.toISOString().slice(0, 10);
+  const months = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
+  const days = [
+    ...(t.match(/\b20\d\d-\d\d-\d\d\b/g) ?? []),
+    ...[...t.matchAll(new RegExp(`\\b(\\d{1,2})\\s+(${months})[a-z]*\\.?,?\\s+(20\\d\\d)\\b`, 'gi'))].map((m) => [m[1], m[2], m[3]]),
+    ...[...t.matchAll(new RegExp(`\\b(${months})[a-z]*\\.?\\s+(\\d{1,2}),?\\s+(20\\d\\d)\\b`, 'gi'))].map((m) => [m[2], m[1], m[3]]),
+  ].map((d) => (typeof d === 'string' ? d : `${d[2]}-${String(months.split('|').indexOf(d[1].toLowerCase()) + 1).padStart(2, '0')}-${d[0].padStart(2, '0')}`));
+  return days.some((d) => d !== today) || /\b(?:scenario|hypothetical|suppose)\b/i.test(t);
+}
+
 // Named airports are read from the FAA's live status first; the model's risk
 // estimate answers only when no airport the feed covers can be named.
 export const travelDisruptionRouter = Router();
 travelDisruptionRouter.use(async (req, res, next) => {
   const params = (req.method === 'GET' ? req.query : req.body) ?? {};
   const text = collectInput(params, ['flight', 'route', 'airport', 'trip', 'origin', 'destination', 'date', 'airline']);
+  if (notAboutNow(text)) return travelDisruptionJudge(req, res, next);
   // A flight number is looked up first: its route, and whether it is in the air.
   const flight = text ? await lookupFlight(text).catch(() => null) : null;
   if (flight) {
