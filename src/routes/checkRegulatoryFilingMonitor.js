@@ -167,6 +167,49 @@ export function parseQuarterQuestion(text) {
   return null;
 }
 
+// "Has Apple filed its 10-K for the fiscal year ended September 30, 2023?"
+// names one year; answering with the newest 10-K was a different filing.
+export function parseAnnualQuestion(text) {
+  const t = String(text ?? '');
+  if (!/\b10-?k\b|annual report/i.test(t)) return null;
+  const end = t.match(new RegExp(`(?:fiscal\\s+)?year\\s+end(?:ing|ed)\\s+(?:on\\s+)?(${MONTH_NAMES.join('|')})\\s+(\\d{1,2}),?\\s+((?:19|20)\\d{2})`, 'i'));
+  if (end) return { periodEnd: new Date(Date.UTC(Number(end[3]), MONTH_NAMES.indexOf(end[1].toLowerCase()), Number(end[2]))).toISOString().slice(0, 10) };
+  const fy = t.match(/\b(?:fiscal(?:\s+year)?|FY)\s*((?:19|20)\d{2})\b/i) ?? t.match(/\b((?:19|20)\d{2})\s+(?:10-?k|annual report)\b/i);
+  return fy ? { year: Number(fy[1]) } : null;
+}
+
+async function answerAnnual(res, company, ask, rawInput) {
+  const sub = await fetchSubmissions(company.cik).catch(() => null);
+  const r = sub?.filings?.recent;
+  if (!Array.isArray(r?.form)) return false;
+  const fyeMonth = Number(String(sub.fiscalYearEnd ?? '1231').slice(0, 2)) || 12;
+  let hit = null;
+  for (let i = 0; i < r.form.length && !hit; i += 1) {
+    const period = r.reportDate?.[i];
+    if (r.form[i] !== '10-K' || !period) continue;
+    const wanted = ask.periodEnd
+      ? Math.abs(Date.parse(period) - Date.parse(ask.periodEnd)) <= 15 * 86400000
+      : fiscalQuarterOf(period, fyeMonth).fy === ask.year;
+    if (wanted) hit = { period, filed: r.filingDate[i], accession: r.accessionNumber[i], url: filingUrl(company.cik, r.accessionNumber[i], r.primaryDocument?.[i]) };
+  }
+  if (!hit) return false;
+  const target = { year: fiscalQuarterOf(hit.period, fyeMonth).fy, fiscal: true };
+  const figures = (await Promise.all(['revenue', 'net_income', 'eps']
+    .map((m) => fetchMetric(company, m, 'annual', target).catch(() => null))))
+    .filter((f) => f && Math.abs(Date.parse(f.period_end) - Date.parse(hit.period)) <= 10 * 86400000);
+  const name = `${company.name}${company.ticker ? ` (${company.ticker})` : ''}`;
+  const parts = [`Yes. ${name} filed its 10-K for the fiscal year ended ${hit.period} with the SEC on ${hit.filed}, accession ${hit.accession}.`];
+  if (figures.length) parts.push(`Figures reported in it for the year: ${figures.map((f) => `${f.label} ${formatValue(f.value, f.unit)}`).join(', ')}.`);
+  if (hit.url) parts.push(`Filing: ${hit.url}`);
+  const summary = parts.join(' ');
+  res.json({
+    status: 'ok', verdict: 'found', found: true, answer: summary, summary, confidence: 0.95,
+    entity: company.name, filing: hit, urls: hit.url ? [hit.url] : [], query: rawInput,
+    source: 'SEC EDGAR submissions index and XBRL company facts', attribution: SEC_ATTRIBUTION, checked_at: new Date().toISOString(),
+  });
+  return true;
+}
+
 // Fiscal quarter and year of a period end, given the fiscal year end month.
 // A week is taken off first, since 52-53 week years end a few days into the
 // next month (Apple's Q3 2023 ended 1 July).
@@ -289,6 +332,9 @@ async function handleRegulatoryFilingMonitor(req, res) {
   if (count && company && await answerCount(res, company, count, rawInput)) return;
   const quarterAsk = count ? null : parseQuarterQuestion(rawInput);
   if (quarterAsk && company && await answerQuarter(res, company, quarterAsk, rawInput)) return;
+
+  const annualAsk = count || quarterAsk ? null : parseAnnualQuestion(rawInput);
+  if (annualAsk && company && await answerAnnual(res, company, annualAsk, rawInput)) return;
 
   const [fedSettled, secSettled] = await Promise.allSettled([
     searchRegulatoryFilings(query),

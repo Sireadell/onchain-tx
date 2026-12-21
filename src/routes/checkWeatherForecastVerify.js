@@ -13,7 +13,7 @@ import {
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
 import {
-  targetDate, ghcnStation, placeIn, coordsIn, readClaims, readTolerance, ghcnDay, era5Day, verdictAnswer,
+  targetDate, ghcnStation, placeIn, coordsIn, readClaims, readTolerance, ghcnDay, era5Day, verdictAnswer, readSnapshot, checkSnapshot,
 } from '../lib/forecastVerify.js';
 import { resolveLocation, fetchForecast } from '../lib/weatherForecast.js';
 
@@ -122,6 +122,12 @@ async function handleWeatherForecastVerify(req, res) {
 
   // "at 51.5085,-0.1257" (no space) was not read as coordinates; found in a
   // scored question 2026-11-21.
+  // A question that carries the issued forecast as a table is checked from
+  // that table, before the text is cut to length.
+  const snapshot = readSnapshot(String(freeText ?? locationRaw ?? '').slice(0, 4_000));
+  const checked = snapshot ? await checkSnapshot(snapshot).catch(() => null) : null;
+  if (checked) return res.json(checked);
+
   const locationInput = String(locationRaw ?? freeText ?? '').trim().slice(0, MAX_INPUT_CHARS)
     .replace(/(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)/, '$1, $2');
   if (!locationInput) {

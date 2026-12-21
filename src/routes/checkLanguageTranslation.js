@@ -141,11 +141,39 @@ function quotedSpan(raw) {
   return m ? m[1].trim() : null;
 }
 
+// The instruction can arrive in another language: "Terjemahkan ke bahasa
+// Inggris: ...", "Traduce al francés: ...".
+const FOREIGN_TARGETS = [
+  [/^\s*terjemahkan\b[^:]*\b(?:bahasa\s+inggris)\b[^:]*:/i, 'English'],
+  [/^\s*(?:traduce|traduzca|traducir)\b[^:]*\bal?\s+ingl[eé]s\b[^:]*:/i, 'English'],
+  [/^\s*(?:traduce|traduzca|traducir)\b[^:]*\bal?\s+franc[eé]s\b[^:]*:/i, 'French'],
+  [/^\s*(?:traduis|traduisez)\b[^:]*\ben\s+anglais\b[^:]*:/i, 'English'],
+  [/^\s*[üu]bersetz\w*\b[^:]*\bins?\s+englische?\b[^:]*:/i, 'English'],
+  [/^\s*traduza\b[^:]*\bpara\s+(?:o\s+)?ingl[eê]s\b[^:]*:/i, 'English'],
+];
+
+function parseForeignRequest(raw) {
+  for (const [re, target] of FOREIGN_TARGETS) {
+    const m = raw.match(re);
+    if (m && raw.slice(m[0].length).trim()) return { text: unquote(raw.slice(m[0].length)), target };
+  }
+  return null;
+}
+
 export function parseInstruction(input) {
   const raw = String(input ?? '').trim();
   if (!raw) return { text: null, target: null };
   const colonReq = parseColonRequest(raw);
   if (colonReq) return colonReq;
+  const foreign = parseForeignRequest(raw);
+  if (foreign) return foreign;
+  // What is the French translation for 'X'?
+  const named = raw.match(new RegExp(`\\b${LANG_GROUP}\\s+translation\\s+(?:of|for)\\s+([\\s\\S]+?)\\s*[?.!]*$`, 'i'));
+  if (named) return { text: unquote(named[2]), target: normaliseLanguage(named[1]) };
+  // How do you say "X" in Spanish? Use a formal register.
+  const quoted = raw.match(/["“«]([^"”»]{1,600})["”»]/);
+  const inLang = quoted && raw.replace(quoted[0], ' ').match(new RegExp(`\\b(?:in|into|to)\\s+${LANG_GROUP}\\b`, 'i'));
+  if (inLang) return { text: quoted[1].trim(), target: normaliseLanguage(inLang[1]) };
   for (const { re, order } of INSTRUCTION_PATTERNS) {
     const m = raw.match(re);
     if (!m) continue;
@@ -171,8 +199,9 @@ export function parseInstruction(input) {
   return { text: null, target: null };
 }
 
-function buildSystemPrompt(target) {
+function buildSystemPrompt(target, formal) {
   return `You are a professional translator. Translate the user's text into ${target}. `
+    + (formal ? 'Use the formal, polite register. ' : '')
     + 'Output only the translation itself, with no explanation, no quotation marks, no transliteration, and no restating of the original text. '
     + 'If the user text still contains an instruction such as "Translate ... into ...", translate only the text it refers to, not the instruction. '
     + 'Keep names, numbers, dates, and parenthesised attributions exactly as they are.'
@@ -237,7 +266,7 @@ async function handleLanguageTranslation(req, res) {
 
   let result;
   try {
-    result = await llmComplete(buildSystemPrompt(target), frameInput(text), { maxTokens, disableSearch: true, temperature: 0.1 });
+    result = await llmComplete(buildSystemPrompt(target, /\b(?:formal|polite(?:ly)?|sopan)\b/i.test(capped.text)), frameInput(text), { maxTokens, disableSearch: true, temperature: 0.1 });
   } catch (err) {
     return viaFree();
   }

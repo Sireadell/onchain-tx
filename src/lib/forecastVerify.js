@@ -248,3 +248,48 @@ export function coordsIn(text) {
   const lat = Number(m[1]); const lon = Number(m[2]);
   return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? `${lat},${lon}` : null;
 }
+
+// A question can carry the issued forecast as its own small table ("Valid
+// 2026-09-03: high 37.8 C, low 25.9 C, rain 0.0 mm, max wind 30.0 km/h")
+// with the grid point and a tolerance. Everything needed to check it is there.
+const QUANTITIES = [
+  { key: 'wind', ask: /\bwind\b/i, value: /max wind\s+(-?\d+(?:\.\d+)?)/i, field: 'wind_speed_10m_max', unit: 'km/h', label: 'maximum wind' },
+  { key: 'precip', ask: /\b(?:rain|precip\w*)\b/i, value: /\brain\s+(-?\d+(?:\.\d+)?)/i, field: 'precipitation_sum', unit: 'mm', label: 'rain total' },
+  { key: 'min', ask: /\b(?:low|minimum)\b/i, value: /\blow\s+(-?\d+(?:\.\d+)?)/i, field: 'temperature_2m_min', unit: '\u00b0C', label: 'daily low' },
+  { key: 'max', ask: /\b(?:high|maximum)\b/i, value: /\bhigh\s+(-?\d+(?:\.\d+)?)/i, field: 'temperature_2m_max', unit: '\u00b0C', label: 'daily high' },
+];
+
+export function readSnapshot(text) {
+  const s = String(text ?? '');
+  const cut = s.search(/forecast as issued|archived forecast \(|issued forecast snapshot/i);
+  if (cut < 0) return null;
+  const question = s.slice(0, cut);
+  const table = s.slice(cut);
+  const valid = /valid\s+(\d{4}-\d{2}-\d{2})\s*:\s*([^\n]+)/i.exec(table);
+  const point = /latitude\s+(-?\d+(?:\.\d+)?),?\s+longitude\s+(-?\d+(?:\.\d+)?)/i.exec(table);
+  if (!valid || !point) return null;
+  // The quantity asked about: a "wind forecast audit" or "did the high
+  // verify". "high" alone is the default.
+  const asked = QUANTITIES.find((q) => q.ask.test(question) && q.value.test(valid[2])) ?? QUANTITIES[3];
+  const value = asked.value.exec(valid[2]);
+  if (!value) return null;
+  const tol = /within\s+(\d+(?:\.\d+)?)/i.exec(question) ?? /(\d+(?:\.\d+)?)\s*(?:\u00b0\s*)?(?:C|mm|km\/h)\s+tolerance/i.exec(question);
+  return {
+    date: valid[1], latitude: Number(point[1]), longitude: Number(point[2]),
+    quantity: asked, forecast: Number(value[1]), tolerance: tol ? Number(tol[1]) : 2,
+  };
+}
+
+export async function checkSnapshot({ date, latitude, longitude, quantity, forecast, tolerance }) {
+  const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${latitude}&longitude=${longitude}&start_date=${date}&end_date=${date}&daily=${quantity.field}&models=era5&timezone=UTC`;
+  const observed = (await fetchJson(url))?.daily?.[quantity.field]?.[0];
+  if (observed == null) return null;
+  const error = round1(forecast - observed);
+  const ok = Math.abs(forecast - observed) <= tolerance + 1e-9;
+  const verdict = ok ? 'Verified' : 'Not verified';
+  const answer = `${verdict}. The ${quantity.label} on ${date} at ${latitude}, ${longitude}: forecast ${forecast} ${quantity.unit}, ERA5 reanalysis ${observed} ${quantity.unit}, error ${error >= 0 ? '+' : ''}${error} ${quantity.unit} (forecast minus reanalysis), ${ok ? 'within' : 'outside'} the ${tolerance} ${quantity.unit} tolerance. Dataset: ERA5 reanalysis via the Open-Meteo historical archive.`;
+  return {
+    status: 'ok', found: true, verdict: verdict.toLowerCase().replace(' ', '_'), answer, summary: answer, confidence: 0.95,
+    date, forecast_value: forecast, observed_value: observed, error, source: 'ERA5 reanalysis (Open-Meteo historical archive)', checked_at: new Date().toISOString(),
+  };
+}

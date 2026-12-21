@@ -54,6 +54,16 @@ function requestedResultCount(text) {
   return match ? Math.min(Math.max(Number(match[1]), 1), 25) : null;
 }
 
+// On this endpoint a bare subject ("blockchain state management") is the
+// request. It is told apart from a stray question by having no question
+// wording, address or price-and-weather words.
+function looksLikeTopic(text) {
+  const t = text.trim();
+  return t.split(/\s+/).length >= 3 && t.length <= 200 && !t.includes('?')
+    && !/^(?:what|who|when|where|why|how|is|are|was|were|can|could|will|would|do|does|did|should|please|tell|give|check|get|show)\b/i.test(t)
+    && !/0x[0-9a-f]{8,}|\b(?:price|weather|forecast|balance|wallet|gas|transaction|flights?|hotels?|cheap\w*|buy|news)\b/i.test(t);
+}
+
 async function handleAcademicSearch(req, res) {
   const params = req.method === 'GET' ? req.query : req.body;
   const rawTopic = firstUsableValue(params?.topic, params?.query, params?.q, params?.question, params?.search);
@@ -78,7 +88,7 @@ async function handleAcademicSearch(req, res) {
   const exact = await exactSourceAnswer(String(rawTopic));
   if (exact) return res.json(exactSourceBody(exact, rawTopic));
 
-  if (params?.topic == null && !freeTextMatchesIntent(String(rawTopic), ACADEMIC_CUES)) {
+  if (params?.topic == null && !freeTextMatchesIntent(String(rawTopic), ACADEMIC_CUES) && !looksLikeTopic(String(rawTopic))) {
     return respondUnusableInput(
       res,
       'This request does not appear to ask for academic research. Ask for papers, studies, articles, or research on a topic.',
