@@ -455,13 +455,16 @@ export async function searchWeb(query, options = {}) {
     ?? (Number.isFinite(envBudget) && envBudget > 0 ? envBudget : TOTAL_BUDGET_MS);
   const deadline = Date.now() + total;
 
-  // With Tavily plus Groq and/or Gemini configured, an answer must be agreed by
-  // at least two voters. Disagreement is reported, not guessed. If too few
-  // voters answered, the older best-effort chain below still runs.
+  // With a search key and a model configured, an answer must be agreed by at
+  // least two voters reading the same pages. If they split, the answer is
+  // written from those pages and marked as split. If there were no pages or too
+  // few voters, the chain below still runs.
   // News questions skip the model vote: the voters have no news behind them and
   // answered with encyclopedia sentences, which hid Serper's live results.
+  let searched = null;
   if (topic !== 'news' && consensusConfigured()) {
-    const outcome = await consensusSearch(query, { topic, maxResults, budgetMs: remainingMs({ deadline }, 15_000), tavily: callTavily }).catch(() => null);
+    const outcome = await consensusSearch(query, { topic, maxResults, budgetMs: remainingMs({ deadline }, 15_000), tavily: callTavily, serper: callSerper, plainQuery: options.plainQuery }).catch(() => null);
+    searched = outcome?.searched ?? null;
     if (outcome?.status === 'consensus') {
       // The voters are models with no pages behind them, so attach real
       // sources from the keyless search when the vote came back without any.
@@ -486,9 +489,12 @@ export async function searchWeb(query, options = {}) {
       return { answer: outcome.bestEffort, results, provider: 'consensus-split', cost_usd: 0, topic, votes: { total: outcome.voters.length, positions: outcome.voters } };
     }
     if (outcome?.status === 'inconclusive') {
+      const votes = { total: outcome.voters.length, positions: outcome.voters };
+      const written = await writeAnswer(query, { answer: null, results: outcome.results, provider: 'consensus-split', cost_usd: 0 }, deadline).catch(() => null);
+      if (written?.answer) return { ...written, topic, votes };
       const free = await freeSearch(query, { enabled: options.allowFree === true, budgetMs: Math.min(Math.max(remainingMs({ deadline }), 2500), 8000) }).catch(() => null);
       if (free) return { ...free, topic };
-      return { answer: null, results: outcome.results, provider: 'consensus', cost_usd: 0, topic, inconclusive: true, votes: { total: outcome.voters.length, positions: outcome.voters } };
+      return { answer: null, results: outcome.results, provider: 'consensus', cost_usd: 0, topic, inconclusive: true, votes };
     }
   }
 
@@ -513,7 +519,7 @@ export async function searchWeb(query, options = {}) {
     let outcome;
     attempted = true;
     try {
-      outcome = await providers[i](query, { topic, maxResults, budgetMs, plainQuery: options.plainQuery });
+      outcome = providers[i] === callSerper && searched ? searched : await providers[i](query, { topic, maxResults, budgetMs, plainQuery: options.plainQuery });
     } catch (err) {
       // One provider being down is not an outage while another can still
       // answer, so the failure is held and the chain continues. Only the

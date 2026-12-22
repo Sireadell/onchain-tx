@@ -80,7 +80,33 @@ test('a refused model is skipped and the other two still decide', async (t) => {
   assert.equal(out.total, 2);
 });
 
-test('consensus needs Tavily plus one model key', () => {
+test('with no pages the models are not asked to answer from memory', async (t) => {
+  let asked = 0;
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => { asked += 1; return new Response('{}', { status: 500 }); };
+  t.after(() => { globalThis.fetch = original; });
+  const out = await consensusSearch('who won most recently', { topic: 'general', maxResults: 5, budgetMs: 5000, tavily: async () => { throw new Error('no credit'); } });
+  assert.equal(out.status, 'unavailable');
+  assert.equal(asked, 0);
+});
+
+test('Serper supplies the pages when Tavily fails, and stitched text gets no vote', async (t) => {
+  process.env.SERPER_API_KEY = 'k';
+  t.after(() => { delete process.env.SERPER_API_KEY; });
+  const say = JSON.stringify({ short: 'Lando Norris', full: 'Lando Norris is the most recent champion.' });
+  stubModels(t, { groq: say, gemini: say });
+  const pages = [{ title: 'Champion', url: 'https://example.com/a', snippet: 'Lando Norris won the title.', published: '2026-12-06' }];
+  const out = await consensusSearch('who is the latest champion', {
+    topic: 'general', maxResults: 5, budgetMs: 5000,
+    tavily: async () => { throw new Error('no credit'); },
+    serper: async () => ({ answer: 'stitched text', composed: true, results: pages, provider: 'serper' }),
+  });
+  assert.equal(out.status, 'consensus');
+  assert.equal(out.total, 2);
+  assert.deepEqual(out.results, pages);
+});
+
+test('consensus needs a search key plus one model key', () => {
   assert.ok(consensusConfigured());
   delete process.env.GROQ_API_KEY; delete process.env.GEMINI_API_KEY;
   assert.ok(!consensusConfigured());

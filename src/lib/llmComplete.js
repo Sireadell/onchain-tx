@@ -243,7 +243,7 @@ export async function llmComplete(systemPrompt, userContent, {
 
   const key = JSON.stringify(['llm', systemPrompt, userContent, maxTokens, disableSearch, temperature, keepFormatting]);
   let lastError = null;
-  // Perplexity first when it works (it can search), then Groq, then Gemini, then NVIDIA.
+  // Perplexity first when it works (it can search), then NVIDIA, then Gemini, then Groq (smallest allowance).
   // Every call passes the spend guard: cache, daily and per-caller caps.
   if (process.env.PERPLEXITY_API_KEY && !providerDisabled('perplexity')) {
     try {
@@ -254,7 +254,7 @@ export async function llmComplete(systemPrompt, userContent, {
     }
   }
   const earlier = [];
-  const ready = [['groq', hasGroq, groqComplete], ['gemini', hasGemini, geminiComplete], ['nvidia', hasNvidia, nvidiaComplete]]
+  const ready = [['nvidia', hasNvidia, nvidiaComplete], ['gemini', hasGemini, geminiComplete], ['groq', hasGroq, groqComplete]]
     .filter(([name, has]) => has() && !providerDisabled(name));
   for (const [i, [name, , fn]] of ready.entries()) {
     // A slow provider must leave the ones after it time to answer.
@@ -262,7 +262,7 @@ export async function llmComplete(systemPrompt, userContent, {
     try {
       return await guarded(`${name}:${key}`, free(name, fn, reserveMs), { kind: 'free' });
     } catch (err) {
-      // Keep every provider's reason, so a failed call shows why Groq failed as well as Gemini.
+      // Keep every provider's reason, so a failed call shows why each one failed.
       earlier.push(err.message);
       lastError = err instanceof SpendCapError ? new LlmCompleteError(err.message, { status: 429, retryable: false }) : new LlmCompleteError(earlier.join('; '), { status: err.status ?? null, retryable: false });
     }
