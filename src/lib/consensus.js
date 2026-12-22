@@ -73,7 +73,7 @@ function parseVote(text) {
 }
 
 function evidenceBlock(results) {
-  return (results ?? []).slice(0, 5).map((r, i) => `[${i + 1}] ${r.title ?? ''} (${r.url ?? ''})${r.published ? ` published ${r.published}` : ''}: ${String(r.snippet ?? '').slice(0, 500)}`).join('\n');
+  return (results ?? []).slice(0, 7).map((r, i) => `[${i + 1}] ${r.title ?? ''} (${r.url ?? ''})${r.published ? ` published ${r.published}` : ''}: ${String(r.snippet ?? '').slice(0, 500)}`).join('\n');
 }
 
 const firstSentence = (text) => String(text ?? '').split(/(?<=[.!?])\s/)[0].slice(0, 160);

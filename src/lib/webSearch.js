@@ -313,20 +313,48 @@ async function postSerper(body, signal) {
   return res;
 }
 
+// A question about how things stand now. Google ranks old pages above new ones
+// for these (an October rate page outranked the December decision).
+const NOW_WORDS = /\b(current|currently|latest|newest|right now|today|at the moment|at present|as of now|this (?:week|month|year))\b/i;
+export function asksAboutNow(question, now = new Date()) {
+  const q = String(question ?? '');
+  if (!NOW_WORDS.test(q)) return false;
+  const years = (q.match(/\b(?:19|20)\d{2}\b/g) ?? []).map(Number);
+  return years.every((y) => y >= now.getUTCFullYear());
+}
+
+// Pages from the past month lead, then the general ones, without repeats.
+function recentFirst(recent, general) {
+  const seen = new Set();
+  return [...recent.slice(0, 4), ...general, ...recent.slice(4)].filter((r) => {
+    const key = r.link ?? r.title;
+    return key && !seen.has(key) && seen.add(key);
+  });
+}
+
 async function callSerper(query, options) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), options.budgetMs);
   try {
     const asked = options.plainQuery || query;
-    const res = await postSerper({ q: asked, num: Math.min(Math.max(options.maxResults || 5, 3), 10) }, controller.signal);
+    const search = { q: asked, num: Math.min(Math.max(options.maxResults || 5, 3), 10) };
+    const recentCall = options.topic !== 'news' && asksAboutNow(asked)
+      ? postSerper({ ...search, tbs: 'qdr:m' }, controller.signal).then((r) => (r.ok ? r.json() : null)).catch(() => null)
+      : null;
+    const res = await postSerper(search, controller.signal);
     if (!res.ok) {
       if (res.status === 400) throw new WebSearchError('the serper key has no credit left');
       if (res.status === 401 || res.status === 403) throw new WebSearchError('serper rejected our key');
       if (res.status === 429) throw new WebSearchError('serper is rate limiting us');
       throw new WebSearchError(`serper request failed with status ${res.status}`);
     }
-    const body = await res.json();
-    const results = (body?.organic ?? []).map((r) => ({
+    const general = await res.json();
+    const recent = await recentCall;
+    const fresh = Boolean(recent?.organic?.length);
+    const body = fresh
+      ? { answerBox: recent.answerBox, organic: recentFirst(recent.organic, general?.organic ?? []) }
+      : general;
+    const results = (body?.organic ?? []).slice(0, fresh ? search.num + 2 : undefined).map((r) => ({
       title: r.title ?? null,
       url: r.link ?? null,
       snippet: typeof r.snippet === 'string' ? r.snippet : '',
