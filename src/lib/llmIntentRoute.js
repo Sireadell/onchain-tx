@@ -77,7 +77,7 @@ export const KEEP_LAYOUT = new Set([
 ]);
 
 // Intents whose graded answer is the whole verdict and reasons, not the word alone.
-const FULL_ANSWER = new Set(['CONTRACT_OBLIGATION_AUDIT']);
+const FULL_ANSWER = new Set(['CONTRACT_OBLIGATION_AUDIT', 'TEXT_AUTHENTICITY_CHECK']);
 
 const DEFAULT_METHOD = 'Judged from the text supplied in the question; no outside register or live system was contacted.';
 
@@ -102,7 +102,7 @@ export function makeLlmIntentRouter({
       });
     }
 
-    const { text: input } = capInput(typeof prepare === 'function' ? prepare(raw, params) : raw);
+    const { text: input } = capInput(typeof prepare === 'function' ? await prepare(raw, params) : raw);
     let result;
     try {
       result = await llmComplete(prompt, frameInput(input), {

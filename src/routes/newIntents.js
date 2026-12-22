@@ -428,18 +428,29 @@ const imageCaptionFallback = judge({
   emptyHint: 'I cannot caption an image because no link or description was supplied. Pass it as the image or query parameter.',
 });
 
+// Asked for alt text alone, a caption plus a near copy of it is the wrong shape.
+const altTextOnly = judge({
+  intent: 'IMAGE_CAPTIONING', canonical: 'image-captioning',
+  role: 'You write alt text for images from the description or catalogue record supplied.',
+  task: 'Reply with the alt text alone: one or two sentences, no label, no quotation marks and no comment about it. Keep every name, title, number, colour, date range and object supplied. Add nothing that was not supplied: no poses, actions, expressions, positions or background.',
+  keys: ['image', 'url', 'description', 'alt'],
+  emptyHint: 'I cannot write alt text because no link or description was supplied. Pass it as the image or query parameter.',
+});
+export const wantsAltTextOnly = (text) => /\balt(?:ernative)?[- ]?text\b/i.test(text) && !/\bcaption/i.test(text);
+
 // A linked image is downloaded and described by a vision model; the text-only judge answers when that is not possible.
 export const imageCaptionRouter = Router();
 const captionHandler = async (req, res, next) => {
+  let text = '';
   try {
     const params = (req.method === 'GET' ? req.query : req.body) ?? {};
-    const text = Object.values(params).filter((v) => typeof v === 'string').join(' ').slice(0, 4000);
+    text = Object.values(params).filter((v) => typeof v === 'string').join(' ').slice(0, 4000);
     const seen = await captionImage(text);
     if (seen) {
       return res.json({ status: 'ok', summary: seen.summary, answer: seen.summary, confidence: 0.85, caption: seen.caption, alt_text: seen.alt_text, sha256: seen.sha256, sha256_matches_pinned: seen.sha256_matches_pinned, canonical: 'image-captioning' });
     }
   } catch { /* fall through to the text-only answer */ }
-  return imageCaptionFallback(req, res, next);
+  return (wantsAltTextOnly(text) ? altTextOnly : imageCaptionFallback)(req, res, next);
 };
 imageCaptionRouter.get('/', captionHandler);
 imageCaptionRouter.post('/', captionHandler);

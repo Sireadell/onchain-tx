@@ -226,6 +226,34 @@ export async function groqComplete(system, user, { maxTokens = 400, temperature 
   return tryModels('groq', model ? [model] : groqSlots(), budgetMs, one);
 }
 
+// A spare for the moments when every Groq and Gemini allowance is used up.
+const NVIDIA_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
+const nvidiaModel = () => process.env.NVIDIA_MODEL || 'qwen/qwen4-35b-a3b';
+export const hasNvidia = () => Boolean(process.env.NVIDIA_API_KEY);
+
+export async function nvidiaComplete(system, user, { maxTokens = 400, temperature = 0.1, budgetMs = 9_000 } = {}) {
+  if (!hasNvidia()) throw new ProviderError('NVIDIA_API_KEY is not set', { provider: 'nvidia' });
+  if (providerDisabled('nvidia')) throw new ProviderError('nvidia is paused after a refusal', { provider: 'nvidia' });
+  return tryModels('nvidia', [nvidiaModel()], budgetMs, async (model, ms) => {
+    const body = await post(NVIDIA_URL, {
+      provider: 'nvidia',
+      budgetMs: ms,
+      keepOnNotFound: true,
+      headers: { Authorization: `Bearer ${process.env.NVIDIA_API_KEY}` },
+      body: {
+        model,
+        messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
+        max_tokens: maxTokens,
+        temperature,
+        chat_template_kwargs: { enable_thinking: false },
+      },
+    });
+    const text = String(body?.choices?.[0]?.message?.content ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim();
+    if (!text) throw new ProviderError(`nvidia ${model} returned no text`, { provider: 'nvidia', status: 502 });
+    return { text, cost_usd: 0, provider: 'nvidia', model };
+  });
+}
+
 export async function geminiComplete(system, user, { maxTokens = 400, temperature = 0.1, budgetMs = 9_000, grounded = process.env.GEMINI_GROUNDING === '1', model = null } = {}) {
   if (!hasGemini()) throw new ProviderError('GEMINI_API_KEY is not set', { provider: 'gemini' });
   if (providerDisabled('gemini')) throw new ProviderError('gemini is paused after a refusal', { provider: 'gemini' });

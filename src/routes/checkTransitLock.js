@@ -8,6 +8,8 @@ import { Router } from 'express';
 import { firstUsableValue } from '../lib/entityExtract.js';
 import { respondUnusableInput } from '../lib/unusableInput.js';
 import { airportsFromText } from '../lib/faaStatus.js';
+import { lockFromRecord } from '../lib/bookingRecord.js';
+import { modelAnswer } from '../lib/bestEffort.js';
 import { fetchForecasts, forecastSentence } from '../lib/airportForecast.js';
 
 const router = Router();
@@ -54,6 +56,12 @@ async function metars(codes) {
   });
 }
 
+const SITUATION_PROMPT = 'You assess a travel booking, connection or transit situation from the details supplied. '
+  + 'Answer the exact question in the first sentence, then give the reasons in at most four sentences, using the times, statuses and rules in the text and showing any time arithmetic. '
+  + 'One unpaid or pending part means that part is not locked. Separate tickets give no protection for a missed connection. '
+  + 'Visa and entry rules change and depend on nationality, terminal and other visas held: state what the traveller must confirm and with which authority, and say plainly when a rule is not certain. '
+  + 'Never invent a status, a price or a booking detail. Plain prose, no markdown.';
+
 async function handler(req, res) {
   const params = (req.method === 'GET' ? req.query : req.body) ?? {};
   const raw = firstUsableValue(params.query, params.q, params.question, params.text, params.input);
@@ -61,6 +69,21 @@ async function handler(req, res) {
   const text = [raw, extra].filter(Boolean).join(' ');
   if (!text.trim()) {
     return respondUnusableInput(res, 'No trip was described. Ask about a fare, seat or booking, for example "Is my fare locked for JFK to LHR, booking ABC123?".');
+  }
+  // The question often carries the booking record itself, so read it.
+  const known = lockFromRecord(text);
+  if (known) {
+    return res.json({
+      status: 'ok',
+      verdict: known.locked === true ? 'locked' : known.locked === false ? 'not locked' : 'price protected, seat not locked',
+      summary: known.summary, answer: known.summary, confidence: 0.9, locked: known.locked, expires_at: known.expires_at,
+      source: 'the booking record supplied in the question', checked_at: now(),
+    });
+  }
+  // A supplied situation to reason about, rather than a bare reference to look up.
+  if (/\b(?:supplied|visa|risk|separate|transfer|layover|min(?:utes)? total|passenger \d)\b/i.test(text) && text.length > 120) {
+    const out = await modelAnswer(SITUATION_PROMPT, text, { maxTokens: 350, budgetMs: 15_000 });
+    if (out) return res.json({ status: 'ok', verdict: 'assessed', summary: out.text, answer: out.text, confidence: 0.65, locked: null, source: 'the details supplied in the question', checked_at: now() });
   }
   const codes = routeCodes(text);
   const ref = bookingRef(text);

@@ -30,7 +30,7 @@
 // change to keep that promise on the new API shape.
 
 import { guarded, SpendCapError } from './spendGuard.js';
-import { groqComplete, geminiComplete, hasGroq, hasGemini, providerDisabled, disableProvider } from './llmProviders.js';
+import { groqComplete, geminiComplete, nvidiaComplete, hasGroq, hasGemini, hasNvidia, providerDisabled, disableProvider } from './llmProviders.js';
 
 const PERPLEXITY_URL = 'https://api.perplexity.ai/v1/agent';
 
@@ -82,7 +82,7 @@ export class LlmCompleteError extends Error {
 }
 
 export function hasLlmProvider() {
-  return Boolean(process.env.PERPLEXITY_API_KEY || hasGroq() || hasGemini());
+  return Boolean(process.env.PERPLEXITY_API_KEY || hasGroq() || hasGemini() || hasNvidia());
 }
 
 // Trims caller text to a size worth sending, and says whether it did, so a
@@ -240,7 +240,7 @@ export async function llmComplete(systemPrompt, userContent, {
 
   const key = JSON.stringify(['llm', systemPrompt, userContent, maxTokens, disableSearch, temperature, keepFormatting]);
   let lastError = null;
-  // Perplexity first when it works (it can search), then Groq, then Gemini.
+  // Perplexity first when it works (it can search), then Groq, then Gemini, then NVIDIA.
   // Every call passes the spend guard: cache, daily and per-caller caps.
   if (process.env.PERPLEXITY_API_KEY && !providerDisabled('perplexity')) {
     try {
@@ -251,7 +251,7 @@ export async function llmComplete(systemPrompt, userContent, {
     }
   }
   const earlier = [];
-  for (const [name, has, fn] of [['groq', hasGroq, groqComplete], ['gemini', hasGemini, geminiComplete]]) {
+  for (const [name, has, fn] of [['groq', hasGroq, groqComplete], ['gemini', hasGemini, geminiComplete], ['nvidia', hasNvidia, nvidiaComplete]]) {
     if (!has() || providerDisabled(name)) continue;
     try {
       return await guarded(`${name}:${key}`, free(name, fn), { kind: 'free' });

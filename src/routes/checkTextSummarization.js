@@ -77,10 +77,31 @@ export async function groundedSummary(subject, { maxResults = 5, budgetMs = 15_0
   };
 }
 
+// The word limit asked for ("in under 40 words"), as the most words allowed.
+export function wordCap(question, length) {
+  const t = `${question ?? ''} ${length ?? ''}`.toLowerCase();
+  const m = /\b(under|below|fewer than|less than|within|at most|max(?:imum)?(?: of)?|no more than|up to|in)\s+(\d{1,3})\s+words\b/.exec(t)
+    ?? /()\b(\d{1,3})\s+words\s+(?:or (?:fewer|less)|max(?:imum)?)\b/.exec(t);
+  if (!m) return null;
+  return /under|below|than/.test(m[1]) && !/no more/.test(m[1]) ? Number(m[2]) - 1 : Number(m[2]);
+}
+export const countWords = (s) => String(s ?? '').trim().split(/\s+/).filter(Boolean).length;
+
+// Cuts at the last full sentence that fits, or at the last clause.
+export function trimToWords(text, cap) {
+  if (countWords(text) <= cap) return text;
+  const head = String(text).trim().split(/\s+/).slice(0, cap).join(' ');
+  const stop = Math.max(head.lastIndexOf('. '), head.lastIndexOf('; '));
+  if (stop > head.length * 0.5) return `${head.slice(0, stop)}.`;
+  const comma = head.lastIndexOf(', ');
+  return `${(comma > head.length * 0.5 ? head.slice(0, comma) : head).replace(/[,;:]$/, '')}.`;
+}
+
 function buildSystemPrompt(length, sourceless = false) {
   const base = 'You are a summarization assistant for an automated system. '
     + 'Read the text you are given and reply with only the summary, no preamble such as "Here is a summary" and no closing remarks. '
-    + 'Cover the main points and leave out minor detail. '
+    + 'Use only facts stated in the text and never add or change one. Keep the names, dates, figures and who said or decided each thing, and keep every side of a disagreement. '
+    + 'Leave out minor detail. Write in the language of the text unless asked otherwise. '
     + 'If a target length is given, respect it exactly; otherwise write a summary of about two to three plain sentences. '
     + 'Use no markdown, no bullet points, no headings, and no citation markers.';
   const guarded = base + INJECTION_GUARD + (sourceless
@@ -157,6 +178,16 @@ async function handleTextSummarization(req, res) {
 
   if (!result) {
     return respondUnusableInput(res, `No summary could be produced for ${quoteParam(rawText)}. Try rephrasing or shortening the text.`);
+  }
+
+  // Models miss a stated word limit about half the time, so it is counted.
+  const cap = sourceless ? null : wordCap(rawText.slice(0, 300), lengthText);
+  if (cap && cap >= 8 && countWords(result.text) > cap) {
+    try {
+      const again = await llmComplete(`${buildSystemPrompt(lengthText)} The summary must have at most ${cap - 3} words. Count them before replying.`, frameInput(text), { maxTokens: 500, disableSearch: true, temperature: 0.2, budgetMs: 9_000 });
+      if (again?.text && countWords(again.text) < countWords(result.text)) result = again;
+    } catch { /* the first summary is trimmed instead */ }
+    result = { ...result, text: trimToWords(result.text, cap) };
   }
 
   // Summary first and the echoed text last: the grader reads only the start.

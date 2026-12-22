@@ -3,6 +3,7 @@
 // intent is a judgment, then the concrete reason, because the answer field
 // is graded as one short piece of text.
 
+import { provenanceFacts } from '../lib/provenance.js';
 import { makeLlmIntentRouter } from '../lib/llmIntentRoute.js';
 
 const PLAIN = ' Reply in plain prose with no markdown headings, bold text, bullet symbols or citation markers, and no preamble such as "Sure" or "Here is". '
@@ -108,9 +109,17 @@ export const textAuthenticityRouter = makeLlmIntentRouter({
   canonical: 'text-authenticity',
   keys: ['text', 'content', 'passage', 'quote', 'claim', 'source', 'author', 'document'],
   verdicts: ['Authentic', 'Likely authentic', 'Likely fabricated', 'Fabricated', 'Unverifiable'],
-  prompt: 'You judge whether a text is authentic: genuinely from the source or author it is attributed to, and not fabricated, altered, or machine-generated to deceive. '
-    + 'Weigh internal consistency, known facts about the attributed source, anachronisms, style, and signs of manipulation or AI generation. '
-    + 'Begin with exactly one verdict: Authentic, Likely authentic, Likely fabricated, Fabricated, or Unverifiable, followed by a period, '
-    + 'then give the two or three strongest concrete reasons in at most four sentences.' + PLAIN,
+  prompt: 'You answer questions about whether a text is authentic: genuinely from the source it is attributed to, quoted faithfully, original, or machine-written. '
+    + 'Judge only the quoted passage or headline, and answer the exact question asked, including every part of it (such as where in a book it sits, or which signal to trust). '
+    + 'If the question offers its own labels, begin with one of those labels exactly as written. If it asks something else, such as whether text is copied or paraphrased, original or quoted, begin with that answer. '
+    + 'Otherwise begin with exactly one verdict: Authentic, Likely authentic, Likely fabricated, Fabricated, or Unverifiable. Follow it with a period, then two to four sentences of concrete reasons. '
+    + 'Lines starting "Lookup:" are results fetched just now from the named public source, and they outweigh your memory. When a quote differs from its source, say which words differ. A real quotation with changed words is misquoted, not invented: name the true source and the changed words. State a place in a book only if the Lookup gives it or you are certain. '
+    + 'A recent or future-looking date is never a sign of forgery, because your knowledge may be older than the text. '
+    + 'Style alone does not prove who wrote a short neutral passage: say so when style is the only evidence. '
+    + 'If no passage was supplied, say it is Unverifiable and what is needed.' + PLAIN,
+  prepare: async (raw) => {
+    const facts = await provenanceFacts(raw);
+    return facts ? `${raw}\nLookup: ${facts}` : raw;
+  },
   emptyHint: 'I cannot check authenticity because no text was supplied. Pass the passage as the text parameter.',
 });
