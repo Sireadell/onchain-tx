@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groqComplete, geminiComplete, retryAfterMs, resetProviderState } from './llmProviders.js';
+import { groqComplete, geminiComplete, nvidiaComplete, retryAfterMs, resetProviderState } from './llmProviders.js';
 
 function stubFetch(t, answers) {
   const original = globalThis.fetch;
@@ -138,4 +138,21 @@ test('groq: the next question goes to the key with the most room this minute', a
   await groqComplete('s', 'u'); // nothing known about k2 yet, so k2 (unknown = full) beats k1 (300 left)
   await groqComplete('s', 'u'); // k2 has 7000, k1 too full for the reply allowance
   assert.deepEqual(asked, ['k1', 'k2', 'k2']);
+});
+
+test('nvidia: a model that is down hands over to the next one', async (t) => {
+  resetProviderState();
+  const saved = { key: process.env.NVIDIA_API_KEY, model: process.env.NVIDIA_MODEL };
+  process.env.NVIDIA_API_KEY = 'k';
+  delete process.env.NVIDIA_MODEL;
+  t.after(() => {
+    for (const [name, value] of [['NVIDIA_API_KEY', saved.key], ['NVIDIA_MODEL', saved.model]]) {
+      if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+    resetProviderState();
+  });
+  const asked = stubFetch(t, { 'nvidia/nemotron-3-ultra-550b-a55b': 503 });
+  const out = await nvidiaComplete('s', 'u');
+  assert.equal(out.model, 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning');
+  assert.equal(asked.length, 2);
 });

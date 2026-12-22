@@ -228,16 +228,22 @@ export async function groqComplete(system, user, { maxTokens = 400, temperature 
 
 // A spare for the moments when every Groq and Gemini allowance is used up.
 const NVIDIA_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
-const nvidiaModel = () => process.env.NVIDIA_MODEL || 'qwen/qwen4-35b-a3b';
+// Checked 2026-12-22: these two answer in under a second. qwen/qwen4-35b-a3b, used
+// before, stopped answering at all, so one model alone is never relied on.
+const NVIDIA_MODELS = ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'];
+const nvidiaModels = () => [...new Set([process.env.NVIDIA_MODEL, ...NVIDIA_MODELS].filter(Boolean))];
 export const hasNvidia = () => Boolean(process.env.NVIDIA_API_KEY);
 
 export async function nvidiaComplete(system, user, { maxTokens = 400, temperature = 0.1, budgetMs = 9_000 } = {}) {
   if (!hasNvidia()) throw new ProviderError('NVIDIA_API_KEY is not set', { provider: 'nvidia' });
   if (providerDisabled('nvidia')) throw new ProviderError('nvidia is paused after a refusal', { provider: 'nvidia' });
-  return tryModels('nvidia', [nvidiaModel()], budgetMs, async (model, ms) => {
+  const models = nvidiaModels();
+  return tryModels('nvidia', models, budgetMs, async (model, ms) => {
+    // A stuck model must leave time for the next one.
+    const share = model === models.at(-1) ? ms : Math.max(Math.round(ms * 0.55), 1_500);
     const body = await post(NVIDIA_URL, {
       provider: 'nvidia',
-      budgetMs: ms,
+      budgetMs: share,
       keepOnNotFound: true,
       headers: { Authorization: `Bearer ${process.env.NVIDIA_API_KEY}` },
       body: {
