@@ -269,9 +269,89 @@ async function llamaPeg(symbol) {
 
 const soft = (p) => p.catch(() => null);
 
+// An ABI string return value.
+function abiString(hex) {
+  const len = Number(hexWord(hex, 1));
+  return Buffer.from(hex.slice(130, 130 + len * 2), 'hex').toString('utf8');
+}
+
+// Exact decimal text, no rounding.
+export function exactUnits(raw, decimals) {
+  const s = raw.toString().padStart(decimals + 1, '0');
+  const whole = s.slice(0, s.length - decimals).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+  const frac = decimals ? s.slice(-decimals).replace(/0+$/, '') : '';
+  return frac ? `${whole}.${frac}` : whole;
+}
+
+const isoAt = (secs) => new Date(Number(secs) * 1000).toISOString().replace('.000', '');
+
+// What a reserve question pins down: a feed round, or a feed and token at a block.
+export function parsePastFeedAsk(text) {
+  const t = String(text ?? '');
+  const addrs = [...new Set((t.match(/\b0x[0-9a-fA-F]{40}\b/g) ?? []))];
+  const known = POR_FEEDS[reserveAssetFrom(t)] ?? null;
+  const near = (word) => t.match(new RegExp(`\\b${word}\\b[^0-9]{0,40}?(0x[0-9a-fA-F]{40})\\b`, 'i'))?.[1] ?? null;
+  const token = near('token') ?? known?.token ?? null;
+  const feed = near('feed') ?? addrs.find((a) => a.toLowerCase() !== token?.toLowerCase()) ?? known?.feed ?? null;
+  if (!feed) return null;
+  const round = t.match(/\bround(?:\s*id)?\s*#?\s*(\d{1,25})\b/i)?.[1] ?? null;
+  if (round) return { kind: 'round', feed, round: BigInt(round) };
+  const block = t.match(/\bblock\s*(?:number|height)?\s*#?\s*(\d{1,3}(?:[,_]\d{3})+|\d{6,9})\b/i)?.[1] ?? null;
+  if (block && token) return { kind: 'block', feed, token, block: BigInt(block.replace(/[,_]/g, '')) };
+  return null;
+}
+
+async function pastFeedCheck(text) {
+  const ask = parsePastFeedAsk(text);
+  if (!ask) return null;
+  return withRpcBudget(async () => {
+    const at = ask.block;
+    const call = (to, data) => ethCall('eth', to, data, at);
+    const [descHex, decHex] = await Promise.all([call(ask.feed, '0x7284e416'), call(ask.feed, '0x313ce567')]);
+    const name = abiString(descHex);
+    const dec = Number(hexWord(decHex, 0));
+    const base = { status: 'ok', found: true, confidence: 0.95 };
+    if (ask.kind === 'round') {
+      const hex = await call(ask.feed, `0x9a6fc8f5${ask.round.toString(16).padStart(64, '0')}`);
+      const raw = hexWord(hex, 1);
+      const updated = hexWord(hex, 3);
+      if (updated === 0n) return null;
+      const answer = exactUnits(raw, dec);
+      return {
+        ...base, answer, attested_reserve: answer, raw_answer: raw.toString(), decimals: dec,
+        round_id: ask.round.toString(), feed: ask.feed, as_of: isoAt(updated),
+        source: `Chainlink feed ${ask.feed} on Ethereum, getRoundData(${ask.round})`,
+        summary: `Round ${ask.round} of the ${name} feed (${ask.feed}) on Ethereum answered ${answer} (raw ${raw}, ${dec} decimals), updated at ${isoAt(updated)}.`,
+      };
+    }
+    const [roundHex, supplyHex, tokDecHex, symHex] = await Promise.all([
+      call(ask.feed, '0xfeaf968c'), call(ask.token, '0x18160ddd'), call(ask.token, '0x313ce567'), call(ask.token, '0x95d89b41'),
+    ]);
+    const raw = hexWord(roundHex, 1);
+    const updated = hexWord(roundHex, 3);
+    const supplyRaw = hexWord(supplyHex, 0);
+    const tokDec = Number(hexWord(tokDecHex, 0));
+    if (supplyRaw === 0n) return null;
+    const sym = abiString(symHex);
+    const reserve = exactUnits(raw, dec);
+    const supply = exactUnits(supplyRaw, tokDec);
+    const ratio = Number((raw * 10n ** BigInt(tokDec) * 10n ** 8n) / (supplyRaw * 10n ** BigInt(dec))) / 1e6;
+    const pct = ratio.toFixed(4);
+    return {
+      ...base, answer: `${pct}%`, asset: sym, attested_reserve: reserve, total_supply: supply, unit: sym,
+      collateral_ratio_pct: Number(pct), block: Number(at), round_id: hexWord(roundHex, 0).toString(), as_of: isoAt(updated),
+      feed: ask.feed, token: ask.token, verdict: backingVerdict(ratio),
+      source: `Chainlink feed ${ask.feed} and token ${ask.token}, both read on Ethereum at block ${at}`,
+      summary: `At Ethereum block ${at}, ${sym} reserves were ${pct}% of the ${sym} supply: the ${name} feed reported ${reserve} (updated ${isoAt(updated)}) against a total supply of ${supply} ${sym}.`,
+    };
+  });
+}
+
 // Returns a full response body, or null when the asset has no reserve source
 // here (the caller then falls back to the supply-and-peg answer).
 export async function reserveCheck(text, { now = new Date() } = {}) {
+  const past = await pastFeedCheck(text);
+  if (past) return { ...past, checked_at: now.toISOString() };
   const asset = reserveAssetFrom(text);
   if (!asset) return null;
   const ethereumAsked = asksEthereum(text);

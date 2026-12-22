@@ -66,7 +66,9 @@ export function blockFromText(text) {
     ?? clean.match(new RegExp(String.raw`\bat\s+(?:height|number)\s+${BLOCK_NUM}`, 'i'))
     // "on Ethereum height 20500000"
     ?? clean.match(new RegExp(String.raw`\bheight\s*#?\s*${BLOCK_NUM}`, 'i'))
-    ?? clean.match(new RegExp(String.raw`${BLOCK_NUM}\s*(?:th\s+)?block\b`, 'i'));
+    ?? clean.match(new RegExp(String.raw`${BLOCK_NUM}\s*(?:th\s+)?block\b`, 'i'))
+    // "balance of 0x... at 15,507,714": a bare height with no word "block".
+    ?? clean.match(/\bat\s+(\d{1,3}(?:[,_]\d{3}){2,}|\d{7,9})\b(?![.,]?\d|\s*(?:usd|dollars|gwei|wei|eth)\b)/i);
   return m ? m[1].replace(/[,_]/g, '') : null;
 }
 

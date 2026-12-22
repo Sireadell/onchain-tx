@@ -19,13 +19,13 @@ import {
   getBalance,
   getCode,
   getBlockNumber,
-  checkBudget,
   getBalanceAt,
   ethCall,
   withRpcBudget,
   RpcBudgetExceededError,
   ApiKeyMissingError,
 } from '../lib/ankrRpc.js';
+import { getTransactionCountAt } from '../lib/onchainMetricRpc.js';
 import { getTokenInfo, TokenNotFoundError } from '../lib/blockscoutApi.js';
 import { DEFAULT_CHAIN, resolveChainLoose, resolveRpcChainLoose, resolveTestnetLoose, rpcChainNames } from '../lib/chains.js';
 import { quoteParam, respondUnusableInput } from '../lib/unusableInput.js';
@@ -163,24 +163,17 @@ export async function publicRpc(url, method, params) {
   return body.result;
 }
 
-// Nonce through the same Ankr endpoint the other reads use. ankrRpc.js has no
-// helper for eth_getTransactionCount, so it is called here, still counted
-// against the request budget. Any failure answers null: the nonce is an extra
-// fact and must never cost the caller the balance.
-async function ankrTransactionCount(segment, address) {
-  const key = process.env.ANKR_API_KEY;
-  if (!key) return null;
+// Nonce at the asked block, or now. Any failure or a slow answer gives null:
+// the nonce is an extra fact and must never cost the caller the balance.
+// 1473.2060112000001 reads as 1473.206011.
+const tidyPrice = (p) => Number(Number(p).toPrecision(10));
+
+async function transactionCount(segment, address, atBlock) {
   try {
-    checkBudget();
-    const r = await fetch(`https://rpc.ankr.com/${segment}/${key}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_getTransactionCount', params: [address, 'latest'] }),
-      signal: AbortSignal.timeout(3000),
-    });
-    if (!r.ok) return null;
-    const body = await r.json();
-    return body.error ? null : body.result ?? null;
+    return await Promise.race([
+      getTransactionCountAt(segment, address, atBlock ?? 'latest'),
+      new Promise((resolve) => { setTimeout(resolve, 3000, null).unref(); }),
+    ]) ?? null;
   } catch {
     return null;
   }
@@ -234,7 +227,7 @@ function respondNativeBalance(res, { address, chainParam, chain, balanceHex, cou
 
   if (ensName) summary = `The ENS name ${ensName} points to ${address}. ${summary}`;
   const balance_usd = usdPrice != null && Number.isFinite(usdPrice) ? Number(((Number(balance_wei) / 1e18) * usdPrice).toFixed(2)) : null;
-  if (balance_usd !== null && funded) summary += ` At the current price of ${usdPrice} USD per ${chain.nativeSymbol} that balance is worth about ${balance_usd} USD.`;
+  if (balance_usd !== null && funded) summary += ` At the current price of ${tidyPrice(usdPrice)} USD per ${chain.nativeSymbol} that balance is worth about ${balance_usd} USD.`;
   const detail = [];
   if (atBlock != null) detail.push(`read at ${chain.label} block ${atBlock}, the block asked for`);
   else if (block_number != null) detail.push(`read at ${chain.label} block ${block_number}`);
@@ -294,11 +287,11 @@ async function handleNativeBalance(req, res, address, chainParam, chain, ensName
     ? await Promise.allSettled([
       getCode(chain.segment, address),
       getBlockNumber(chain.segment),
-      ankrTransactionCount(chain.segment, address),
+      transactionCount(chain.segment, address, atBlock),
       // A past balance is not valued at today's price.
       chain.nativeCoingeckoId && atBlock == null ? getCoinPrice(`coingecko:${chain.nativeCoingeckoId}`) : Promise.reject(new Error('no price id')),
     ])
-    : [{ status: 'rejected' }, { status: 'rejected' }, { status: 'rejected' }, { status: 'rejected' }];
+    : [{ status: 'rejected' }, { status: 'rejected' }, { status: 'fulfilled', value: await transactionCount(chain.segment, address, atBlock) }, { status: 'rejected' }];
   return respondNativeBalance(res, {
     address, chainParam, chain, balanceHex,
     codeHex: settled(codeR), blockHex: settled(blockR), countHex: settled(countR),
@@ -400,10 +393,10 @@ async function handleTokenBalance(req, res, address, chainParam, chain, token, k
     ? await Promise.allSettled([
       atBlock == null ? getBlockNumber(chain.segment) : Promise.resolve(null),
       getCode(chain.segment, address),
-      ankrTransactionCount(chain.segment, address),
+      transactionCount(chain.segment, address, atBlock),
       llamaChain && balance_wei !== '0' ? getCoinPrice(`${llamaChain}:${token.toLowerCase()}`) : Promise.reject(new Error('no price')),
     ])
-    : [{ status: 'rejected' }, { status: 'rejected' }, { status: 'rejected' }, { status: 'rejected' }];
+    : [{ status: 'rejected' }, { status: 'rejected' }, { status: 'fulfilled', value: await transactionCount(chain.segment, address, atBlock) }, { status: 'rejected' }];
   const latestBlock = atBlock == null ? hexToNumberOrNull(settled(blockR)) : null;
   const codeHex = settled(codeR);
   const codeKnown = typeof codeHex === 'string' && /^0x[0-9a-fA-F]*$/.test(codeHex);
@@ -439,8 +432,8 @@ async function handleTokenBalance(req, res, address, chainParam, chain, token, k
   // A past balance is valued at today's price and says so.
   if (balance_usd != null) {
     summary += atBlock != null
-      ? ` At today's price of ${usdPrice} USD per ${label} that amount is worth about ${balance_usd} USD.`
-      : ` At the current price of ${usdPrice} USD per ${label} that balance is worth about ${balance_usd} USD.`;
+      ? ` At today's price of ${tidyPrice(usdPrice)} USD per ${label} that amount is worth about ${balance_usd} USD.`
+      : ` At the current price of ${tidyPrice(usdPrice)} USD per ${label} that balance is worth about ${balance_usd} USD.`;
   }
   const facts = [];
   if (atBlock != null) facts.push(`read at ${chain.label} block ${atBlock}, the block asked for`);

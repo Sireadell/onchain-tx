@@ -208,6 +208,39 @@ async function answer(req, res) {
   };
 
   try {
+    // Live chain facts asked with no contract or transaction: gas price,
+    // finalized height, average block time.
+    const asksBlockTime = /\bblock\s+times?\b/i.test(text);
+    const asksHead = /\bgas\s+(?:price|fee)s?\b|\bfinali[sz]ed\s+block\b|\bblock\s+height\b/i.test(text);
+    if (!contract && !txHash && block === 'latest' && !/\b0x[0-9a-f]{40}\b/i.test(text) && (asksBlockTime || asksHead)) {
+      const [head, finalized, gasHex] = await Promise.all([
+        rawRpc(chain.segment, 'eth_getBlockByNumber', ['latest', false]),
+        rawRpc(chain.segment, 'eth_getBlockByNumber', ['finalized', false]).catch(() => null),
+        rawRpc(chain.segment, 'eth_gasPrice', []),
+      ]);
+      const n = Number(head.number);
+      const gwei = Number((Number(gasHex) / 1e9).toPrecision(4));
+      const baseGwei = head.baseFeePerGas ? Number((Number(head.baseFeePerGas) / 1e9).toPrecision(4)) : null;
+      const gasText = `gas price ${gwei} gwei${baseGwei === null ? '' : ` (base fee ${baseGwei} gwei)`}`;
+      const finalText = finalized?.number ? `, latest finalized block ${Number(finalized.number)}` : '';
+      const extra = { gas_price_gwei: gwei, base_fee_gwei: baseGwei, latest_block: n, finalized_block: finalized?.number ? Number(finalized.number) : null };
+      if (asksBlockTime) {
+        const SPAN = 1000;
+        const old = await rawRpc(chain.segment, 'eth_getBlockByNumber', [`0x${(n - SPAN).toString(16)}`, false]);
+        const secs = (Number(head.timestamp) - Number(old.timestamp)) / SPAN;
+        const claimMs = text.match(/\b(\d+(?:\.\d+)?)\s*(ms|milliseconds?|s|secs?|seconds?)\b/i);
+        const claimed = claimMs ? Number(claimMs[1]) / (/^m/i.test(claimMs[2]) ? 1000 : 1) : null;
+        const zeroGas = /\b(?:0|zero|no)\s+gas\b/i.test(text);
+        const wrong = (claimed !== null && Math.abs(claimed - secs) > secs * 0.2) || (zeroGas && gwei > 0);
+        const lead = claimed === null && !zeroGas ? '' : wrong ? 'The claim is false. ' : 'The claim matches the chain. ';
+        return reply(
+          `${lead}${chain.label} blocks averaged ${secs.toFixed(2)} seconds over the last ${SPAN} blocks (to block ${n}), and gas is not free: ${gasText}.`,
+          { kind: 'block_time', average_block_seconds: Number(secs.toFixed(3)), ...(lead ? { verdict: wrong ? 'false' : 'true' } : {}), ...extra }
+        );
+      }
+      return reply(`${chain.label} right now: ${gasText}${finalText}, latest block ${n}.`, { kind: 'chain_head', ...extra });
+    }
+
     // 0. Aave v3 reserve state ("supply index, variable borrow index and
     // current liquidity rate of Aave's WETH market at block 19,000,000"),
     // asked twice in scored rounds 2026-11-22 and 11-23 with no address.

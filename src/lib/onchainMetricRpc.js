@@ -14,6 +14,12 @@ const DWELLIR_HOSTS = {
   arbitrum: 'api-arbitrum-mainnet-archive.n.dwellir.com',
   optimism: 'api-optimism-mainnet-archive.n.dwellir.com',
   polygon: 'api-polygon-mainnet.n.dwellir.com',
+  gnosis: 'api-gnosis-mainnet.n.dwellir.com',
+  linea: 'api-linea-mainnet-archive.n.dwellir.com',
+  scroll: 'api-scroll-mainnet.n.dwellir.com',
+  mantle: 'api-mantle-mainnet.n.dwellir.com',
+  berachain: 'api-berachain-mainnet.n.dwellir.com',
+  unichain: 'api-unichain-mainnet.n.dwellir.com',
 };
 const CALL_TIMEOUT_MS = 5_000;
 
@@ -191,6 +197,7 @@ const KNOWN_CONTRACTS = [
   { re: /\b(?:BAYC|Bored\s+Ape\s+Yacht\s+Club)\b/i, name: 'BAYC', chain: 'eth', address: '0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D' },
   { re: /\b(?:MAYC|Mutant\s+Ape\s+Yacht\s+Club)\b/i, name: 'MAYC', chain: 'eth', address: '0x60E4d786628Fea6478F785A6d7e704777c86a7c6' },
   { re: /\bAzuki\b/i, name: 'Azuki', chain: 'eth', address: '0xED5AF388653567Af2F388E6224dC7C4b3241C544' },
+  { re: /\bcore\s+timelock\b/i, name: 'Arbitrum core timelock', chain: 'arbitrum', address: '0x34d45e99f7D8c45ed05B5cA72D54bbD1fb3F98f0' },
 ];
 
 export function knownContractName(address) {

@@ -372,6 +372,8 @@ test('wallet-balance: a block with no token reads the native balance at that blo
   assert.equal(body.block_number, 26344263);
   assert.match(body.summary, /held 1 ETH on Ethereum at block 26344263/);
   assert.equal(calls.find((c) => c.method === 'eth_getBalance').params[1], '0x' + (26344263).toString(16));
+  // The count of transactions sent must come from the same block.
+  assert.equal(calls.find((c) => c.method === 'eth_getTransactionCount').params[1], '0x' + (26344263).toString(16));
 });
 
 test('wallet-balance: USDC named in a Base question reads the Base USDC contract', async (t) => {

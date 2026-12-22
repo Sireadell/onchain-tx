@@ -25,8 +25,24 @@ import {
   nonEvmChain, fetchSolanaFees, fetchBitcoinFees, SOLANA_BASE_FEE_LAMPORTS, BITCOIN_TYPICAL_VBYTES,
 } from '../lib/nonEvmGas.js';
 
+import { rawRpc } from '../lib/onchainMetricRpc.js';
+
 const STANDARD_TRANSFER_GAS_UNITS = 21_000;
 const CHAIN_IDS = { eth: 1, base: 8453, arbitrum: 42161, optimism: 10, polygon: 137, avalanche: 43114 };
+
+// Cheap chains cost far less than $0.0001 a transfer, so keep two significant
+// digits there instead of printing $0.0000.
+export function smallUsd(n) {
+  if (!(n > 0) || n >= 0.0001) return n.toFixed(4);
+  return n.toFixed(Math.min(20, 1 - Math.floor(Math.log10(n))));
+}
+
+// 5e-7 reads as 0.0000005.
+export function plainNumber(n) {
+  const s = String(n);
+  if (!/e-/i.test(s)) return s;
+  return Number(n).toFixed(18).replace(/\.?0+$/, '');
+}
 
 // A plain word for what a standard transfer costs, so the answer states a
 // verdict and not only a number. Thresholds are on the USD cost of a
@@ -137,6 +153,8 @@ async function handleBitcoin(res) {
 
 // A question about one named block is answered from that block, never from the
 // latest one. eth_feeHistory gives the block's base fee and the median tip.
+// The keyed connection does not carry these two.
+const NO_KEYED_HISTORY = new Set(['avalanche', 'bsc']);
 const HISTORY_RPC = {
   eth: ['Ethereum', 'https://eth.drpc.org'],
   base: ['Base', 'https://base.drpc.org'],
@@ -148,6 +166,18 @@ const HISTORY_RPC = {
   bsc: ['BNB Smart Chain', 'https://bsc-rpc.publicnode.com'],
 };
 
+// Chains read only for gas, on top of the main list in chains.js.
+const EXTRA_GAS_CHAINS = [
+  { key: 'linea', re: /\blinea\b/i, label: 'Linea', id: 59144, nativeSymbol: 'ETH', nativeCoingeckoId: 'ethereum' },
+  { key: 'scroll', re: /\bscroll\b/i, label: 'Scroll', id: 534352, nativeSymbol: 'ETH', nativeCoingeckoId: 'ethereum' },
+  { key: 'mantle', re: /\bmantle\b/i, label: 'Mantle', id: 5000, nativeSymbol: 'MNT', nativeCoingeckoId: 'mantle' },
+  { key: 'berachain', re: /\bberachain\b/i, label: 'Berachain', id: 80094, nativeSymbol: 'BERA', nativeCoingeckoId: 'berachain-bera' },
+  { key: 'unichain', re: /\bunichain\b/i, label: 'Unichain', id: 130, nativeSymbol: 'ETH', nativeCoingeckoId: 'ethereum' },
+  { key: 'gnosis', re: /\bgnosis\b/i, label: 'Gnosis', id: 100, nativeSymbol: 'xDAI', nativeCoingeckoId: 'xdai' },
+].map((c) => ({ ...c, segment: c.key }));
+
+export const extraGasChain = (text) => EXTRA_GAS_CHAINS.find((c) => c.re.test(String(text ?? ''))) ?? null;
+
 export function askedBlock(text) {
   const m = /\bblock\s*(?:number\s*|#\s*|height\s*)?([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{5,})\b/i.exec(String(text ?? ''));
   return m ? Number(m[1].replace(/,/g, '')) : null;
@@ -158,27 +188,41 @@ export const withoutFeeTerms = (text) => String(text ?? '').replace(/\bbase[ -]?
 
 function historyChain(params, question) {
   const t = withoutFeeTerms(params?.chain || question).toLowerCase();
-  if (/\bgnosis\b/.test(t)) return 'gnosis';
+  const extra = extraGasChain(t);
+  if (extra) return extra.key;
   if (/\b(?:bsc|bnb)\b/.test(t)) return 'bsc';
   return resolveChainLoose(t)?.key ?? 'eth';
 }
 
+async function feeHistory(chainKey, url, block) {
+  const params = ['0x1', '0x' + block.toString(16), [50]];
+  if (!NO_KEYED_HISTORY.has(chainKey)) {
+    try {
+      const result = await rawRpc(chainKey, 'eth_feeHistory', params);
+      if (result?.baseFeePerGas?.[0] && result?.reward?.[0]?.[0]) return result;
+    } catch (err) {
+      if (!url) throw err;
+    }
+  }
+  if (!url) throw new Error('No fee history for that block.');
+  const reply = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_feeHistory', params }),
+    signal: AbortSignal.timeout(8_000),
+  });
+  return (await reply.json()).result;
+}
+
 async function handleBlockGas(res, chainKey, block) {
-  const entry = HISTORY_RPC[chainKey];
-  if (!entry) return unavailable(res, chainKey, null);
-  const [label, url] = entry;
+  const [label, url] = HISTORY_RPC[chainKey] ?? [EXTRA_GAS_CHAINS.find((c) => c.key === chainKey)?.label, null];
+  if (!label) return unavailable(res, chainKey, null);
   let base;
   let tip;
   try {
-    const reply = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'eth_feeHistory', params: ['0x1', '0x' + block.toString(16), [50]] }),
-      signal: AbortSignal.timeout(8_000),
-    });
-    const body = await reply.json();
-    base = Number(BigInt(body.result.baseFeePerGas[0])) / 1e9;
-    tip = Number(BigInt(body.result.reward[0][0])) / 1e9;
+    const history = await feeHistory(chainKey, url, block);
+    base = Number(BigInt(history.baseFeePerGas[0])) / 1e9;
+    tip = Number(BigInt(history.reward[0][0])) / 1e9;
   } catch (err) {
     return unavailable(res, label, err);
   }
@@ -229,10 +273,11 @@ async function handleGasPrice(req, res) {
   if (nonEvm === 'solana') return handleSolana(res);
   if (nonEvm === 'bitcoin') return handleBitcoin(res);
 
-  const chainParam = firstUsableValue(params?.chain, resolveChainLoose(chainText)?.key, DEFAULT_CHAIN);
+  const extra = extraGasChain(params?.chain) ?? (!resolveChainLoose(params?.chain ?? chainText) ? extraGasChain(chainText) : null);
+  const chainParam = extra?.key ?? firstUsableValue(params?.chain, resolveChainLoose(chainText)?.key, DEFAULT_CHAIN);
 
   const knownChain = resolveChainLoose(chainParam);
-  const chain = resolveRpcChainLoose(chainParam);
+  const chain = extra ?? resolveRpcChainLoose(chainParam);
   if (!chain) {
     const problem = knownChain
       ? `${quoteParam(chainParam)} is not available through the current RPC provider`
@@ -248,9 +293,9 @@ async function handleGasPrice(req, res) {
   let latestBlock = null;
   try {
     [gasPriceHex, blockNumberHex, latestBlock] = await Promise.all([
-      getGasPrice(chain.segment),
-      getBlockNumber(chain.segment).catch(() => null),
-      getBlockByNumber(chain.segment).catch(() => null),
+      extra ? rawRpc(extra.key, 'eth_gasPrice', []) : getGasPrice(chain.segment),
+      (extra ? rawRpc(extra.key, 'eth_blockNumber', []) : getBlockNumber(chain.segment)).catch(() => null),
+      (extra ? rawRpc(extra.key, 'eth_getBlockByNumber', ['latest', false]) : getBlockByNumber(chain.segment)).catch(() => null),
     ]);
   } catch (err) {
     return unavailable(res, chain.label, err);
@@ -301,8 +346,8 @@ async function handleGasPrice(req, res) {
   // answer. The gwei value and the USD fee are unchanged.
   const observedAt = `Observed at: ${as_of}.`;
   const summary = fee_usd != null
-    ? `${chain.label} gas price: ${gas_price_gwei} gwei. A standard ${STANDARD_TRANSFER_GAS_UNITS}-gas transfer costs about $${fee_usd.toFixed(4)} USD. ${observedAt}`
-    : `${chain.label} gas price: ${gas_price_gwei} gwei. ${observedAt}`;
+    ? `${chain.label} gas price: ${plainNumber(gas_price_gwei)} gwei. A standard ${STANDARD_TRANSFER_GAS_UNITS}-gas transfer costs about $${smallUsd(fee_usd)} USD. ${observedAt}`
+    : `${chain.label} gas price: ${plainNumber(gas_price_gwei)} gwei. ${observedAt}`;
 
   // Context after the figure: what the latest block pays as base fee and tip,
   // how full it is, and a plain level word. Read from the block header, so
@@ -315,11 +360,11 @@ async function handleGasPrice(req, res) {
   const fullnessPct = gasUsed !== null && gasLimit ? (gasUsed / gasLimit) * 100 : null;
   const txCount = Array.isArray(latestBlock?.transactions) ? latestBlock.transactions.length : null;
   const level = feeLevel(fee_usd);
-  const chainId = CHAIN_IDS[chain.key] ?? null;
+  const chainId = extra?.id ?? CHAIN_IDS[chain.key] ?? null;
   const more = [];
   if (level) more.push(`Fee level: ${level} for a standard transfer on ${chain.label}.`);
   if (baseFeeGwei !== null) {
-    more.push(`The latest block${block_number != null ? ` (number ${block_number})` : ''} has a base fee of ${baseFeeGwei} gwei, which leaves a priority tip of about ${tipGwei.toFixed(4)} gwei${fullnessPct !== null ? `, and it is ${fullnessPct.toFixed(1)}% full` : ''}${txCount !== null ? ` with ${txCount} transactions` : ''}.`);
+    more.push(`The latest block${block_number != null ? ` (number ${block_number})` : ''} has a base fee of ${plainNumber(baseFeeGwei)} gwei, which leaves a priority tip of about ${tipGwei.toFixed(4)} gwei${fullnessPct !== null ? `, and it is ${fullnessPct.toFixed(1)}% full` : ''}${txCount !== null ? ` with ${txCount} transactions` : ''}.`);
   } else if (block_number != null) {
     more.push(`Read at ${chain.label} block ${block_number}.`);
   }
@@ -327,7 +372,7 @@ async function handleGasPrice(req, res) {
   const action = typicalAction(question);
   if (action && native_price_usd != null) {
     const [name, units] = action;
-    more.unshift(`${name} uses about ${units} gas, which at this price costs about $${(gas_price_gwei * 1e-9 * units * native_price_usd).toFixed(4)} USD.`);
+    more.unshift(`${name} uses about ${units} gas, which at this price costs about $${smallUsd(gas_price_gwei * 1e-9 * units * native_price_usd)} USD.`);
   }
   const fullSummary = [summary.slice(0, summary.length - observedAt.length).trim(), ...more, observedAt].join(' ');
 

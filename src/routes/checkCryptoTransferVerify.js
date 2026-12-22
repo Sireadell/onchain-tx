@@ -25,7 +25,7 @@ const router = Router();
 const NUM = String.raw`(\d{1,3}(?:[,_]\d{3})+|\d{5,})`;
 const TIP_PATTERNS = [
   new RegExp(String.raw`\b(?:as of|from|treat|tip(?: is| of)?|height|current block|latest block|counting from|measured? (?:at|from|against))\s+(?:block\s+)?(?:number\s+)?#?${NUM}`, 'i'),
-  new RegExp(String.raw`\bblock(?:\s+(?:number|height))?\s*#?\s*${NUM}`, 'i'),
+  new RegExp(String.raw`\bblock(?:\s+(?:number|height))?\s*:?\s*#?\s*${NUM}`, 'i'),
   new RegExp(String.raw`${NUM}\s+as\s+the\s+(?:chain\s+)?(?:tip|head|latest)`, 'i'),
 ];
 
@@ -91,10 +91,58 @@ function describeMovements(decoded, metas) {
   return out.join(' ');
 }
 
-export function buildTransferSummary({ chain, txHash, tx, receipt, fee, valueWei, movementsText, confirmations, tip, elapsedText, blockNumber }) {
+const TX_TYPES = {
+  0: 'legacy',
+  1: 'EIP-2930 access list',
+  2: 'EIP-1559 dynamic fee',
+  3: 'EIP-4844 blob',
+  4: 'EIP-7702 set code',
+};
+
+function intOrNull(hex) {
+  if (hex === null || hex === undefined) return null;
+  const n = Number(hex);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
+// Where the transaction sits: the sender's nonce, its place in the block and
+// its envelope type.
+export function txPosition(tx, receipt) {
+  const type = intOrNull(tx?.type ?? receipt?.type);
+  return {
+    nonce: intOrNull(tx?.nonce),
+    transaction_index: intOrNull(tx?.transactionIndex ?? receipt?.transactionIndex),
+    transaction_type: type,
+    transaction_type_name: TX_TYPES[type] ?? null,
+  };
+}
+
+// The asked fact first, when the question asks for one narrow fact that the
+// full audit would otherwise bury or leave out. Null keeps the usual wording.
+export function transferLead(text, { chain, position, fee, confirmations, tip, blockNumber, succeeded }) {
+  const q = String(text ?? '');
+  const facts = [];
+  if (/\bnonce\b/i.test(q) && position.nonce !== null) facts.push(`nonce ${position.nonce}`);
+  if (/\bindex\b/i.test(q) && position.transaction_index !== null) {
+    facts.push(`index ${position.transaction_index} within block ${withCommas(blockNumber)}`);
+  }
+  if (/\b(?:transaction|tx)\s+type\b/i.test(q) && position.transaction_type !== null) {
+    facts.push(`transaction type ${position.transaction_type}${position.transaction_type_name ? ` (${position.transaction_type_name})` : ''}`);
+  }
+  if (facts.length) return `This ${chain.label} transaction has ${facts.join(', ')}.`;
+  if (tip.given && /\bconfirmation count\b|\b(?:how many|number of) confirmations\b/i.test(q)) {
+    return `Confirmation count: ${withCommas(confirmations)}, from inclusion block ${withCommas(blockNumber)} to reference block ${withCommas(tip.number)}, counting the inclusion block as confirmation 1.`;
+  }
+  if (/\bgas cost\b/i.test(q)) {
+    return `${succeeded ? 'Yes, it confirmed with status 1' : 'No, it failed with status 0'}. Gas cost: ${fee.total_fee} ${chain.nativeSymbol}.`;
+  }
+  return null;
+}
+
+export function buildTransferSummary({ chain, txHash, tx, receipt, fee, valueWei, movementsText, confirmations, tip, elapsedText, blockNumber, lead = null }) {
   const succeeded = receipt.status !== '0x0';
   const nat = chain.nativeSymbol;
-  const parts = [];
+  const parts = lead ? [lead] : [];
   parts.push(`The transaction ${txHash} ${succeeded ? 'succeeded (status 1)' : 'failed (status 0) and was reverted'} in block ${withCommas(blockNumber)} on ${chain.label}.`);
   const to = tx.to ?? (receipt.contractAddress ? `the new contract ${receipt.contractAddress}` : 'a contract creation');
   parts.push(`Sender ${tx.from}; recipient ${to}.`);
@@ -134,7 +182,7 @@ async function handleTransferVerify(req, res) {
   chain = chain ?? resolveRpcChainLoose(DEFAULT_CHAIN);
 
   const tipParam = firstUsableValue(params.tip_block, params.as_of_block, params.block, params.block_number);
-  const tipText = tipParam !== undefined && /^[\d,_]+$/.test(String(tipParam).trim()) ? String(tipParam).replace(/[,_]/g, '') : tipBlockFromText(text);
+  let tipText = tipParam !== undefined && /^[\d,_]+$/.test(String(tipParam).trim()) ? String(tipParam).replace(/[,_]/g, '') : tipBlockFromText(text);
 
   try {
     const found = await findTransaction(chain, txHash, explicit);
@@ -162,6 +210,8 @@ async function handleTransferVerify(req, res) {
     }
 
     const blockNumber = BigInt(receipt.blockNumber);
+    // "transaction X in block N" names the block that holds it, not a tip.
+    if (tipParam === undefined && tipText && BigInt(tipText) === blockNumber && /\bin\s+block\b/i.test(text)) tipText = null;
     const [block, latestHex] = await Promise.all([
       getBlockByNumber(chain.segment, blockNumber).catch(() => null),
       tipText ? Promise.resolve(null) : getBlockNumber(chain.segment).catch(() => null),
@@ -190,9 +240,11 @@ async function handleTransferVerify(req, res) {
       ? `Inside the transaction, contracts also moved ${amountToDecimalString(internalTotal, 18)} ${chain.nativeSymbol} across ${internal.length} internal transfer${internal.length === 1 ? '' : 's'} (largest: ${amountToDecimalString(largest.value, 18)} ${chain.nativeSymbol} from ${largest.from} to ${largest.to}).`
       : '';
     const movementsText = [describeMovements(decoded, metas), internalText].filter(Boolean).join(' ');
+    const tip = { given: Boolean(tipText), number: tipNumber };
+    const position = txPosition(tx, receipt);
+    const lead = transferLead(text, { chain, position, fee, confirmations, tip, blockNumber, succeeded: !reverted });
     const summary = buildTransferSummary({
-      chain, txHash, tx, receipt, fee, valueWei, movementsText, confirmations,
-      tip: { given: Boolean(tipText), number: tipNumber }, elapsedText, blockNumber,
+      chain, txHash, tx, receipt, fee, valueWei, movementsText, confirmations, tip, elapsedText, blockNumber, lead,
     });
 
     res.json({
@@ -206,6 +258,7 @@ async function handleTransferVerify(req, res) {
       to: tx.to,
       contract_created: receipt.contractAddress ?? null,
       block_number: blockNumber.toString(),
+      ...position,
       value_wei: valueWei.toString(),
       value: amountToDecimalString(valueWei, 18),
       fee,

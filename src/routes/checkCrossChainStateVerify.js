@@ -22,6 +22,7 @@ import { extractAddress, freeTextParam, firstUsableValue } from '../lib/entityEx
 import { amountToDecimalString } from '../lib/formatAmount.js';
 import { safeBigIntFromHex } from '../lib/safeBigInt.js';
 import { wantsBlockState, chainMentions, verifyBlockState } from '../lib/blockStateVerify.js';
+import { parseBridgeAsk, answerBridgeAsk } from '../lib/bridgeAmounts.js';
 
 const router = Router();
 
@@ -144,6 +145,25 @@ async function handleCrossChainStateVerify(req, res) {
   // State root and block header questions name chains and blocks, not an
   // address: answer them from the blocks themselves.
   const blockText = [question, addressText].filter(Boolean).join(' ').slice(0, 2_000);
+  const bridgeAsk = parseBridgeAsk(question ?? addressText);
+  if (bridgeAsk) {
+    try {
+      const r = await withRpcBudget(() => answerBridgeAsk(bridgeAsk));
+      return res.json({
+        status: 'ok',
+        summary: r.summary,
+        answer: r.summary,
+        confidence: 0.97,
+        canonical: ['cross-chain-state-verify', r.kind, bridgeAsk.token, bridgeAsk.l2, ...bridgeAsk.l2Blocks, ...bridgeAsk.ethBlocks].join(':'),
+        ...r.fields,
+        source: 'totalSupply and balanceOf read from each chain',
+        as_of: new Date().toISOString(),
+      });
+    } catch (err) {
+      console.warn(JSON.stringify({ event: 'bridge_amounts_failed', reason: String(err?.message).slice(0, 120) }));
+    }
+  }
+
   if (!address && wantsBlockState(blockText) && chainMentions(blockText).length) {
     const r = await verifyBlockState(blockText);
     if (r && r.read_count > 0) {
