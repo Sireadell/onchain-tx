@@ -136,13 +136,6 @@ async function handleSportsScore(req, res) {
     }
   }
 
-  if (!teamName) {
-    return respondUnusableInput(
-      res,
-      'I cannot report a sports score because no team name was supplied. Pass a team parameter, e.g. team=Lakers.',
-    );
-  }
-
   // A dated game or a named final ("Yankees game on 2025-06-01", "2023 World
   // Series") is looked up on that day's scoreboard, not on the team schedule.
   if (questionText && (parseDate(questionText) || detectFinal(questionText))) {
@@ -157,6 +150,13 @@ async function handleSportsScore(req, res) {
         });
       }
     } catch { /* fall through to the team lookup */ }
+  }
+
+  if (!teamName) {
+    return respondUnusableInput(
+      res,
+      'I cannot report a sports score because no team name was supplied. Pass a team parameter, e.g. team=Lakers.',
+    );
   }
 
   // ESPN first: it covers the big football leagues and the US leagues with

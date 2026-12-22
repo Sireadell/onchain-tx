@@ -113,12 +113,23 @@ async function verifyClaim(text, dateStr) {
   };
 }
 
+// "Weather forecast verify for Chicago, USA on 2024-01-15 (asked 2026-12-20)"
+// was read as the place "Weather" on the day it was asked.
+export function stripAskNoise(value) {
+  if (typeof value !== 'string') return value;
+  return value
+    .replace(/\(?\basked\s+(?:on\s+)?\d{4}-\d{2}-\d{2}\)?/gi, ' ')
+    .replace(/^\s*weather[\s_]+forecast[\s_]+verif(?:y|ication)\s+(?:for|in|at)\s+/i, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 async function handleWeatherForecastVerify(req, res) {
   const params = (req.method === 'GET' ? req.query : req.body) ?? {};
 
-  const locationRaw = firstUsableValue(...LOCATION_PARAM_KEYS.map((k) => params[k]));
+  const locationRaw = stripAskNoise(firstUsableValue(...LOCATION_PARAM_KEYS.map((k) => params[k])));
   const dateRaw = firstUsableValue(...DATE_PARAM_KEYS.map((k) => params[k]));
-  const freeText = firstUsableValue(...FREE_TEXT_KEYS.map((k) => params[k]));
+  const freeText = stripAskNoise(firstUsableValue(...FREE_TEXT_KEYS.map((k) => params[k])));
 
   // "at 51.5085,-0.1257" (no space) was not read as coordinates; found in a
   // scored question 2026-11-21.

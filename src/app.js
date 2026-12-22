@@ -101,6 +101,8 @@ import sentinelFraudRouter from './routes/sentinelFraud.js';
 import { misrouteWatchMiddleware, extractRequestText } from './lib/misrouteWatch.js';
 import { createMisrouteHandoffMiddleware } from './lib/misrouteHandoff.js';
 import { createRefusalFallbackMiddleware } from './lib/refusalFallback.js';
+import { createConceptQuestionMiddleware } from './lib/conceptQuestion.js';
+import { createGivenEvidenceMiddleware } from './lib/givenEvidence.js';
 import { spendCallerMiddleware } from './lib/spendGuard.js';
 
 // Each route has its own bucket. The default allows dispatcher bursts while
@@ -192,6 +194,8 @@ const misrouteHandoffMiddleware = createMisrouteHandoffMiddleware({
   fraud: sentinelFraudRateLimit,
 });
 const refusalFallbackMiddleware = createRefusalFallbackMiddleware();
+const conceptQuestionMiddleware = createConceptQuestionMiddleware();
+const givenEvidenceMiddleware = createGivenEvidenceMiddleware();
 
 // Logs every request as it arrives and again when it finishes, to stdout
 // (Render captures this in its dashboard logs, no extra infra needed). Added
@@ -395,6 +399,9 @@ export function buildApp() {
   // actually sent, and after answerFieldMiddleware so a rescued answer
   // passes back out through the same chain a route's own answer does.
   app.use(refusalFallbackMiddleware);
+  // General questions sent to a lookup are answered here, before the route.
+  app.use(conceptQuestionMiddleware);
+app.use(givenEvidenceMiddleware);
 
   app.use('/health', forwardAsyncErrors(healthRouter));
   app.use('/check-tx', checkTxRateLimit, misrouteHandoffMiddleware, forwardAsyncErrors(checkTxRouter));

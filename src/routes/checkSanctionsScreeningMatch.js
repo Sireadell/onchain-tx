@@ -64,6 +64,10 @@ const UNQUOTED_RE = /(?:screen|check|whether|if|is|for|named|entity|person|compa
 // entityExtract.js's extractSubject uses for other intents.
 const FRAMING_RE = /^\s*(?:is|are|check|screen|does|do|was|were)\b[^]*?\b(?:sanctioned|on\s+the\s+(?:ofac\s+)?(?:sdn\s+)?(?:sanctions\s+)?list|a\s+sanctioned\s+entity|banned|blacklisted|against\s+the\s+ofac\s+(?:sdn\s+)?list)?\s*/i;
 
+// "Does NAME appear on OFAC ..." and "the vessel NAME." with the name in capitals.
+const APPEARS_RE = /\b(?:Does|Do|Did|does|do|did)\s+(?:the\s+(?:company|entity|vessel|firm|person)\s+)?([A-Z0-9].{1,150}?)\s+appear\b/;
+const KIND_NAME_RE = /\b(?:vessel|ship|tanker|company|firm|entity|supplier|bank)\s+(?:named\s+|called\s+)?([A-Z][A-Z0-9&'-]+(?:\s+[A-Z0-9][A-Z0-9&'-]*)*)(?=\s*(?:[.?,;:!]|$)|\s+[a-z])/;
+
 export function extractName(text) {
   const quoted = extractQuotedName(text);
   if (quoted) return quoted.slice(0, MAX_NAME_CHARS);
@@ -71,6 +75,8 @@ export function extractName(text) {
     const m = String(text).match(UNQUOTED_RE);
     if (m) return m[1].replace(/[,.]+$/, '').trim().slice(0, MAX_NAME_CHARS);
   }
+  const named = String(text).match(APPEARS_RE) ?? String(text).match(KIND_NAME_RE);
+  if (named) return named[1].replace(/[,.]+$/, '').trim().slice(0, MAX_NAME_CHARS);
   const trimmed = text.replace(/\?+\s*$/, '').trim();
   // Only strip framing when it actually matched a leading interrogative;
   // otherwise a bare name would be untouched anyway since the regex

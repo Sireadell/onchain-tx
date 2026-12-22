@@ -20,19 +20,21 @@ const MAX_INPUT_CHARS = 300;
 // DHL: 10-11 digits). Matched loosely; this is only used to decide whether
 // a tracking-number-shaped token exists in free text, never to validate a
 // specific carrier's checksum.
-const TRACKING_RE = /\b([A-Za-z0-9]{8,35})\b/;
+const TRACKING_RE = /\b([A-Za-z0-9]{8,35}|[A-Z0-9]{2,12}(?:-[A-Z0-9]{2,12}){1,3})\b/;
 
 // Named carriers, checked so the search query and the answer can name the
 // right carrier instead of a generic "the carrier".
 const CARRIER_RE = /\b(ups|fedex|usps|dhl|amazon|ontrac|canada post|royal mail|china post|sf express)\b/i;
 
-function extractTrackingNumber(text) {
+export function extractTrackingNumber(text) {
   // A bare tracking number is often mixed with digits that are not part of
   // it (order numbers, phone numbers in the same sentence); the longest
   // alphanumeric run is the best single guess without a carrier-specific
   // checksum, since real tracking numbers run longer than most other
   // numbers likely to appear in the same sentence.
-  const matches = [...text.matchAll(new RegExp(TRACKING_RE, 'g'))].map((m) => m[1]);
+  // A plain word ("happening") is never a tracking number, and nor is a date.
+  const matches = [...text.matchAll(new RegExp(TRACKING_RE, 'g'))].map((m) => m[1])
+    .filter((m) => /\d/.test(m) && !/^\d{4}-\d{2}-\d{2}$/.test(m));
   if (!matches.length) return null;
   return matches.reduce((longest, m) => (m.length > longest.length ? m : longest), matches[0]);
 }

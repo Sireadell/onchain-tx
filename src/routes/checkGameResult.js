@@ -43,6 +43,8 @@ function summarizeResult(team, shaped) {
   return `${shaped.winner} beat ${loser} ${winnerScore}-${loserScore} on ${date}.`;
 }
 
+const UNCOVERED_SPORT_RE = /\b(?:olympics?|paralympics?|(?:gold|silver|bronze) medal(?:s|list|ists)?|badminton|table tennis|tennis|swimming|athletics|gymnastics|volleyball|handball|judo|wrestling|rowing|cycling|marathon|snooker|darts|squash|fencing|archery)\b/i;
+
 async function handleGameResult(req, res) {
   const params = (req.method === 'GET' ? req.query : req.body) ?? {};
 
@@ -55,10 +57,11 @@ async function handleGameResult(req, res) {
   // Free official feeds first (ESPN by date, finals, OpenLigaDB). They settle
   // dated games, named finals and plain team questions without any paid key.
   const askText = [questionText, !questionText ? teamName : null].filter(Boolean).join(' ');
+  const uncovered = UNCOVERED_SPORT_RE.test(askText);
   if (askText) {
     let found = null;
     try {
-      found = await lookupGame(askText);
+      if (!uncovered) found = await lookupGame(askText);
     } catch {
       found = null;
     }
@@ -77,7 +80,7 @@ async function handleGameResult(req, res) {
     }
     // Tournaments no free scoreboard covers (cricket, rugby, tennis ...): the
     // encyclopedia page for the named event, labelled as such.
-    if (/\b(19|20)\d{2}\b/.test(askText) && /\b(who|which|won|winner|champion|final)\b/i.test(askText)) {
+    if (!uncovered && /\b(19|20)\d{2}\b/.test(askText) && /\b(who|which|won|winner|champion|final)\b/i.test(askText)) {
       try {
         const wiki = await wikiWinner(askText);
         if (wiki?.text) {
@@ -91,6 +94,24 @@ async function handleGameResult(req, res) {
         }
       } catch { /* continue */ }
     }
+  }
+
+  // Olympic events and sports with no scoreboard: a team lookup would only
+  // return an unrelated football club ("Paris" matched Paris FC).
+  if (uncovered && hasWebSearchProvider()) {
+    try {
+      const web = await searchWeb(askText, { maxResults: 5, budgetMs: 12_000 });
+      // Free search wraps its passage in a "most relevant source" lead-in; keep the passage only.
+      const answer = String(web?.answer ?? '').replace(/^The most relevant source found for [\s\S]*?\(https?:\/\/\S+\): /, '').trim();
+      if (answer) {
+        return res.json({
+          status: 'ok', answer, summary: answer, verdict: 'found', found: true,
+          reason: 'Answered from a web search; no scoreboard feed covers this event.', confidence: 0.75,
+          canonical: ['game-result', askText.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 60)].join(':'),
+          source: web.results?.[0]?.url ?? null, checked_at: new Date().toISOString(),
+        });
+      }
+    } catch { /* continue */ }
   }
 
   if (!teamName && questionText) {

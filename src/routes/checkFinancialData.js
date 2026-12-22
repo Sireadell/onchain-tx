@@ -70,13 +70,28 @@ async function wdiAnswer(res, question) {
   let found;
   const code = indicatorFromText(question);
   const year = yearFromText(question);
-  try {
+  const read = async () => {
     country = await findCountry(question);
-    if (!country || !code) return false;
-    found = await wdiValue(country.iso3, code, year);
-  } catch {
-    return false;
+    if (country && code) found = await wdiValue(country.iso3, code, year);
+  };
+  try {
+    await read().catch(read);
+  } catch (err) {
+    if (!code) return false;
+    // A named World Bank series never falls through to a company filing.
+    console.warn(`[financial-data] World Bank read failed twice: ${err?.message}`);
+    res.json({
+      status: 'unavailable',
+      found: false,
+      summary: `The World Bank WDI series ${code}${country ? ` for ${country.name}` : ''}${year ? `, ${year},` : ''} could not be read because the World Bank data service did not respond.`,
+      confidence: 0.2,
+      series: code,
+      year,
+      source: 'World Bank World Development Indicators (api.worldbank.org)',
+    });
+    return true;
   }
+  if (!country || !code) return false;
   if (!found) return false;
   if (!found.found) {
     res.json({

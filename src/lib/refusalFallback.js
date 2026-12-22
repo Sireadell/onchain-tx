@@ -107,6 +107,9 @@ const SKIP_PATHS = new Set([
   // Already this search. Rescuing it would ask Perplexity the same question
   // twice for one request.
   '/web-search',
+  // A name is clear or listed only if the official list says so. When the list
+  // cannot be read, the honest "could not be screened" reply must stand.
+  '/sanctions-screening',
   // Ranked #1 on the network. Nothing to gain, and both can answer a real
   // provider outage with invalid_input.
   '/ip-geolocate',
