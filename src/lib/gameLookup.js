@@ -430,3 +430,44 @@ export async function wikiWinner(question) {
   if (!pick.length) return null;
   return { title, text: pick.join(' '), url: `https://en.wikipedia.org/wiki/${encodeURIComponent(title.replace(/ /g, '_'))}` };
 }
+
+const OLYMPIC_FILLER = new Set('who which what won win wins winner country nation team the a an in at of for and their gold silver bronze medal medals olympic olympics summer winter games event final tournament competition repeating title'.split(' '));
+const olympicWords = (text) => String(text).toLowerCase().replace(/[’']s\b/g, 's').replace(/\b(\d+)\s?m\b/g, '$1 metres').replace(/\bmeters?\b|\bmetre\b/g, 'metres').match(/[a-z]+|\d+/g) ?? [];
+
+// A sentence that says who won this final, not the venue, a semi-final, the
+// bronze match or what a defending champion did at an earlier Games.
+function namesOlympicWinner(sentence, year) {
+  if (/\b(defending|reigning|had won|semi-?finals?|quarter-?finals?|bronze[- ]medal (?:match|game))\b/i.test(sentence)) return false;
+  const years = sentence.match(/\b(?:19|20)\d{2}\b/g) ?? [];
+  if (years.length && !years.includes(year)) return false;
+  return /\b(defeat(?:ed|ing)|beat(?:ing)?|won|winning|claimed|took|earned|captured)\b/i.test(sentence) && /\b(final|gold)\b/i.test(sentence);
+}
+
+/**
+ * The page for one Olympic event ("Badminton at the 2024 Summer Olympics – Men's
+ * doubles") names its winner. Returns null unless the title is the same event,
+ * so a near match (a relay, another sport) is never given as the answer.
+ */
+export async function olympicWinner(question) {
+  const q = clean(question).replace(/\([^)]*\)/g, ' ');
+  const year = q.match(/\b(?:19|20)\d{2}\b/)?.[0];
+  if (!year || !/olympic/i.test(q) || !/\b(who|which|won|winner|gold)\b/i.test(q) || /\b(silver|bronze)\b/i.test(q)) return null;
+  const asked = new Set(olympicWords(q).filter((w) => !OLYMPIC_FILLER.has(w) && w !== year));
+  if (!asked.size) return null;
+  const search = [...asked].join(' ').replace(/\b(wo)?mens\b/g, (m) => m.replace(/s$/, "'s"));
+  const url = 'https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrlimit=8&prop=extracts&exintro=1&explaintext=1&exlimit=8&format=json&origin=*&gsrsearch='
+    + encodeURIComponent(search + ' intitle:"at the ' + year + '" intitle:Olympics');
+  const found = await getJson(url, { headers: { 'User-Agent': 'TxLens/1.0 (telegraph miner)', Accept: 'application/json' } });
+  for (const page of Object.values(found?.query?.pages ?? {}).sort((a, b) => a.index - b.index)) {
+    const parts = String(page.title).match(/^(.+?) at the (\d{4}) (?:Summer|Winter) Olympics [–-] (.+)$/);
+    if (!parts || parts[2] !== year) continue;
+    // Questions rarely name the parent sport of a race ("women's 100m").
+    const sport = /^(athletics|swimming)$/i.test(parts[1]) ? [] : olympicWords(parts[1]);
+    const event = olympicWords(parts[3]).filter((w) => !OLYMPIC_FILLER.has(w));
+    if (![...sport, ...event].every((w) => asked.has(w))) continue;
+    const text = String(page.extract ?? '').replace(/\s+/g, ' ').split(/(?<=[.!?])\s+(?=[A-Z])/)
+      .filter((x) => namesOlympicWinner(x, year)).slice(0, 2).join(' ');
+    if (text) return { title: page.title, text, url: 'https://en.wikipedia.org/wiki/' + encodeURIComponent(page.title.replace(/ /g, '_')) };
+  }
+  return null;
+}

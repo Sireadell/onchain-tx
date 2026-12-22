@@ -172,3 +172,27 @@ test('GAME_RESULT POST works the same as GET', async (t) => {
   const json = await res.json();
   assert.equal(json.status, 'ok');
 });
+
+test('an Olympic event is answered from its own page, never from a near match', async (t) => {
+  const base = startServer(t);
+  const original = globalThis.fetch;
+  const page = (index, title, extract) => ({ index, title, extract });
+  let pages;
+  globalThis.fetch = async (url, init) => {
+    const str = String(url);
+    if (str.startsWith(base)) return original(url, init);
+    if (str.includes('generator=search')) return new Response(JSON.stringify({ query: { pages } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    return new Response('{}', { status: 404 });
+  };
+  t.after(() => { globalThis.fetch = original; });
+  const singles = page(1, "Badminton at the 2024 Summer Olympics – Men's singles", 'Viktor Axelsen of Denmark defeated Kunlavut Vitidsarn in the final to win the gold medal.');
+  const doubles = page(2, "Badminton at the 2024 Summer Olympics – Men's doubles", 'Preliminary games occurred at Porte de La Chapelle, with the gold medal match last. Another pair won the gold medal in 2016. Lee Yang and Wang Chi-lin of Chinese Taipei defeated Liang Weikeng and Wang Chang of China in the final.');
+  const q = "Who won the 2024 Paris Olympics Men's Badminton Doubles Gold Medal (repeating their Tokyo 2020 gold)?";
+  const ask = async () => (await original(base + '/game-result?question=' + encodeURIComponent(q))).json();
+  pages = { 1: singles, 2: doubles };
+  const good = await ask();
+  assert.match(good.answer, /^Lee Yang and Wang Chi-lin/);
+  pages = { 1: singles };
+  const near = await ask();
+  assert.doesNotMatch(JSON.stringify(near), /Axelsen/);
+});

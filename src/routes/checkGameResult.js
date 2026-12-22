@@ -15,7 +15,7 @@ import {
 import { searchWeb, WebSearchError, hasWebSearchProvider } from '../lib/webSearch.js';
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
-import { lookupGame, wikiWinner } from '../lib/gameLookup.js';
+import { lookupGame, olympicWinner, wikiWinner } from '../lib/gameLookup.js';
 
 const router = Router();
 
@@ -98,6 +98,16 @@ async function handleGameResult(req, res) {
 
   // Olympic events and sports with no scoreboard: a team lookup would only
   // return an unrelated football club ("Paris" matched Paris FC).
+  // An Olympic event has its own page naming the medallists, so read that first.
+  const olympic = uncovered ? await olympicWinner(askText).catch(() => null) : null;
+  if (olympic) {
+    const answer = `${olympic.text} (Source: Wikipedia, "${olympic.title}".)`;
+    return res.json({
+      status: 'ok', answer, summary: answer, verdict: 'found', found: true,
+      reason: 'Read from the page for this Olympic event.', confidence: 0.9,
+      source: olympic.url, checked_at: new Date().toISOString(),
+    });
+  }
   if (uncovered && hasWebSearchProvider()) {
     try {
       const web = await searchWeb(askText, { maxResults: 5, budgetMs: 12_000 });
@@ -111,7 +121,10 @@ async function handleGameResult(req, res) {
           source: web.results?.[0]?.url ?? null, checked_at: new Date().toISOString(),
         });
       }
-    } catch { /* continue */ }
+      console.warn(`[game-result] search gave no answer: provider=${web?.provider ?? 'none'} split=${Boolean(web?.inconclusive)}`);
+    } catch (err) {
+      console.warn(`[game-result] search failed: ${String(err?.message ?? err).slice(0, 160)}`);
+    }
   }
 
   if (!teamName && questionText) {
