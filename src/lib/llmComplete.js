@@ -32,6 +32,9 @@
 import { guarded, SpendCapError } from './spendGuard.js';
 import { groqComplete, geminiComplete, nvidiaComplete, hasGroq, hasGemini, hasNvidia, providerDisabled, disableProvider } from './llmProviders.js';
 
+// Time kept back for the providers still to come.
+const BACKUP_RESERVE_MS = 5_000;
+
 const PERPLEXITY_URL = 'https://api.perplexity.ai/v1/agent';
 
 // Same generosity as webSearch.js's TOTAL_BUDGET_MS: Telegraph cancels a
@@ -204,7 +207,7 @@ async function attempt(systemPrompt, userContent, { budgetMs, maxTokens, disable
 export async function llmComplete(systemPrompt, userContent, {
   budgetMs = DEFAULT_BUDGET_MS, maxTokens = 600, disableSearch = false, temperature, keepFormatting = false, rejectRefusal = false,
 } = {}) {
-  if (!hasLlmProvider()) throw new LlmCompleteError('no language model key is set (PERPLEXITY_API_KEY, GROQ_API_KEY or GEMINI_API_KEY)');
+  if (!hasLlmProvider()) throw new LlmCompleteError('no language model key is set (PERPLEXITY_API_KEY, GROQ_API_KEY, GEMINI_API_KEY or NVIDIA_API_KEY)');
 
   const deadline = Date.now() + budgetMs;
   const perplexity = async () => {
@@ -226,10 +229,10 @@ export async function llmComplete(systemPrompt, userContent, {
 
   // Free providers answer from the text alone (no live search), and strip the
   // same markup Perplexity output gets.
-  const free = (name, fn) => async () => {
+  const free = (name, fn, reserveMs = 0) => async () => {
     // Each provider already moves through its own list of models, so a
     // rate limit on one model does not need a wait and a second try here.
-    const out = await fn(systemPrompt, userContent, { maxTokens, temperature: Number.isFinite(temperature) ? temperature : 0.2, budgetMs: Math.max(Math.min(deadline - Date.now(), ATTEMPT_CAP_MS), 2_000) });
+    const out = await fn(systemPrompt, userContent, { maxTokens, temperature: Number.isFinite(temperature) ? temperature : 0.2, budgetMs: Math.max(Math.min(deadline - Date.now() - reserveMs, ATTEMPT_CAP_MS), 2_000) });
     const text = keepFormatting ? out.text.replace(/<think>[\s\S]*?<\/think>/g, '').trim() : stripMarkup(out.text);
     // A bare "I'm sorry, but I can't answer that" scores as nothing; let the next provider try.
     if (rejectRefusal && /^\s*(?:i['’]?m sorry|sorry|i['’]?m unable|i am unable|i can['’]?t|i cannot|i can not)\b/i.test(text) && text.length < 200) {
@@ -251,10 +254,13 @@ export async function llmComplete(systemPrompt, userContent, {
     }
   }
   const earlier = [];
-  for (const [name, has, fn] of [['groq', hasGroq, groqComplete], ['gemini', hasGemini, geminiComplete], ['nvidia', hasNvidia, nvidiaComplete]]) {
-    if (!has() || providerDisabled(name)) continue;
+  const ready = [['groq', hasGroq, groqComplete], ['gemini', hasGemini, geminiComplete], ['nvidia', hasNvidia, nvidiaComplete]]
+    .filter(([name, has]) => has() && !providerDisabled(name));
+  for (const [i, [name, , fn]] of ready.entries()) {
+    // A slow provider must leave the ones after it time to answer.
+    const reserveMs = i < ready.length - 1 ? Math.min(BACKUP_RESERVE_MS, Math.round(budgetMs * 0.3)) : 0;
     try {
-      return await guarded(`${name}:${key}`, free(name, fn), { kind: 'free' });
+      return await guarded(`${name}:${key}`, free(name, fn, reserveMs), { kind: 'free' });
     } catch (err) {
       // Keep every provider's reason, so a failed call shows why Groq failed as well as Gemini.
       earlier.push(err.message);

@@ -70,6 +70,20 @@ const NON_ANSWER_PATHS = new Set([
   '/vessel-telemetry', '/warehouse-inventory', '/commerce-purchase-verify', '/purchase-order-verify',
   '/cloud-resource-usage', '/event-outcome', '/url-safe', '/content-verification',
 ]);
+// Our own outage, worded as one. Any route can send this, and it is worth
+// nothing to the caller, so it is rescued on every path.
+const OUTAGE_REPLY = /\b(?:temporarily unavailable|retry shortly|could not be completed|service failed)\b/i;
+// A wallet's risk rests on live records a model cannot supply.
+// Paper lists are left out too: without the live index a model could invent papers.
+const NO_OUTAGE_RESCUE = new Set(['/assess-wallet', '/academic-search']);
+// Such a route has often used most of the normal deadline already.
+const OUTAGE_DEADLINE_MS = 23_000;
+
+export function isOutageReply(path, body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body) || NO_OUTAGE_RESCUE.has(path)) return false;
+  return OUTAGE_REPLY.test(`${body.summary ?? ''} ${body.answer ?? ''}`.slice(0, 600));
+}
+
 const NON_ANSWER_STATUS = new Set(['not_found', 'unavailable']);
 const NON_ANSWER_LEAD = /^\s*(?:insufficient|unknown|unverified|not (?:verified|found|resolved|established)|cannot verify)\b/i;
 
@@ -201,7 +215,8 @@ export function createRefusalFallbackMiddleware(options = {}) {
 
     const question = searchQuery(req);
     // Those paths are often asked as an order ("Verify...", "Rate..."), not a question.
-    if (!question || (!isQuestionLike(question) && !(NON_ANSWER_PATHS.has(path) && question.length > 40))) return next();
+    if (!question) return next();
+    const answerable = isQuestionLike(question) || (NON_ANSWER_PATHS.has(path) && question.length > 40);
 
     const startedAt = Date.now();
     const sendJson = res.json.bind(res);
@@ -222,8 +237,11 @@ export function createRefusalFallbackMiddleware(options = {}) {
         return res;
       }
       forwarded = true;
-      if (!isNonAnswer(path, body)) return sendJson(body);
-      const useModel = NON_ANSWER_PATHS.has(path) && Boolean(complete) && hasModel();
+      const outage = question.length > 15 && isOutageReply(path, body);
+      if (!outage && !(answerable && isNonAnswer(path, body))) return sendJson(body);
+      // Headlines must come from a live source, so a news outage is only retried by search.
+      const modelFirst = (outage && path !== '/news-headlines') || NON_ANSWER_PATHS.has(path);
+      const useModel = modelFirst && Boolean(complete) && hasModel();
       const useSearch = hasProvider();
       if (!useModel && !useSearch) return sendJson(body);
       if (body.status === UNUSABLE_INPUT_STATUS && namesUnusableInput(body.summary)) return sendJson(body);
@@ -234,7 +252,7 @@ export function createRefusalFallbackMiddleware(options = {}) {
         return sendJson(body);
       }
 
-      const deadline = startedAt + deadlineMs;
+      const deadline = startedAt + (outage ? Math.max(deadlineMs, OUTAGE_DEADLINE_MS) : deadlineMs);
       if (deadline - now < minUsefulMs) return sendJson(body);
 
       rescueTimes.push(now);
@@ -261,7 +279,7 @@ export function createRefusalFallbackMiddleware(options = {}) {
       (async () => {
         let finalBody = body;
         let rescued = false;
-        for (const step of NON_ANSWER_PATHS.has(path) ? [byModel, bySearch] : [bySearch]) {
+        for (const step of modelFirst ? [byModel, bySearch] : [bySearch]) {
           try {
             const next = await step();
             if (next) { finalBody = next; rescued = true; break; }
@@ -271,7 +289,13 @@ export function createRefusalFallbackMiddleware(options = {}) {
           }
         }
         console.log(`[refusal-fallback] path=${path} rescued=${rescued} ms=${Date.now() - now} provider=${finalBody.provider ?? 'none'}`);
-        if (!res.headersSent && !res.writableEnded && !res.destroyed) sendJson(finalBody);
+        if (!res.headersSent && !res.writableEnded && !res.destroyed) {
+          if (rescued && outage) {
+            res.status(200);
+            finalBody = { ...finalBody, error: undefined, assessment_status: undefined };
+          }
+          sendJson(finalBody);
+        }
       })().catch(() => {});
 
       return res;

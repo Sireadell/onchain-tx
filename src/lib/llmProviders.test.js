@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { groqComplete, geminiComplete, nvidiaComplete, retryAfterMs, resetProviderState } from './llmProviders.js';
+import { groqComplete, geminiComplete, nvidiaComplete, retryAfterMs, resetProviderState, resetKeyTurns } from './llmProviders.js';
 
 function stubFetch(t, answers) {
   const original = globalThis.fetch;
@@ -50,6 +50,7 @@ test('a bad key is not retried on other models', async (t) => {
 });
 
 test('groq: the second key is tried on the same model before a smaller model', async (t) => {
+  resetKeyTurns();
   process.env.GROQ_API_KEY = 'k1';
   process.env.GROQ_API_KEY_2 = 'k2';
   t.after(() => { delete process.env.GROQ_API_KEY_2; });
@@ -69,6 +70,7 @@ test('groq: the second key is tried on the same model before a smaller model', a
 });
 
 test('groq: a third key is tried after the first two on the same model', async (t) => {
+  resetKeyTurns();
   process.env.GROQ_API_KEY = 'k1';
   process.env.GROQ_API_KEY_2 = 'k2';
   process.env.GROQ_API_KEY_3 = 'k3';

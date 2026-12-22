@@ -3,7 +3,7 @@
 // Gemini refuses, the callers answer honestly that no audio or transcript was
 // produced. A transcript is only ever what the model heard in the real file.
 
-import { geminiModels, hasGemini } from './llmProviders.js';
+import { geminiModels, hasGemini, nextGeminiKey } from './llmProviders.js';
 import { parsePublicUrl, assertResolvesPublic } from './ssrfGuard.js';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models';
@@ -25,7 +25,7 @@ async function geminiPost(model, body, budgetMs) {
   const res = await fetch(`${API}/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
     signal: AbortSignal.timeout(budgetMs),
-    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
+    headers: { 'Content-Type': 'application/json', 'x-goog-api-key': nextGeminiKey() },
     body: JSON.stringify(body),
   });
   if (!res.ok) {

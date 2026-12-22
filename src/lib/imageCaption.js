@@ -5,7 +5,7 @@
 
 import { createHash } from 'node:crypto';
 import { parsePublicUrl, assertResolvesPublic } from './ssrfGuard.js';
-import { geminiModels, hasGemini } from './llmProviders.js';
+import { geminiModels, hasGemini, nextGeminiKey } from './llmProviders.js';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
@@ -85,7 +85,7 @@ async function describe(image, instruction, hint = null, deadline = Date.now() +
       const res = await fetch(`${API}/${encodeURIComponent(model)}:generateContent`, {
         method: 'POST',
         signal: AbortSignal.timeout(Math.max(deadline - Date.now(), 1_000)),
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY },
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': nextGeminiKey() },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }, { inline_data: { mime_type: image.mime, data: image.buf.toString('base64') } }] }],
           generationConfig: { temperature: 0.2, maxOutputTokens: 700 },

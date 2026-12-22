@@ -34,8 +34,39 @@ export const groqModels = () => [...new Set([groqModel(), 'openai/gpt-oss-20b', 
 // next smaller model, so the best model stays in use for as long as any key
 // has room. Entries for key N carry an "@N" suffix, which also keeps their
 // pauses apart from the other keys'.
-const groqKeyNumbers = () => [1, ...[2, 3, 4, 5, 6, 7, 8, 9].filter((n) => process.env[`GROQ_API_KEY_${n}`])];
-export const groqSlots = () => groqModels().flatMap((m) => orderByRoom(groqKeyNumbers().map((n) => (n === 1 ? m : `${m}@${n}`))));
+// Gemini and NVIDIA take extra keys the same way (GEMINI_API_KEY_2,
+// NVIDIA_API_KEY_2, ... up to 9).
+const KEY_PREFIX = { groq: 'GROQ_API_KEY', gemini: 'GEMINI_API_KEY', nvidia: 'NVIDIA_API_KEY' };
+const keyFor = (provider, n) => process.env[n === 1 ? KEY_PREFIX[provider] : `${KEY_PREFIX[provider]}_${n}`];
+const keyNumbers = (provider) => [1, 2, 3, 4, 5, 6, 7, 8, 9].filter((n) => keyFor(provider, n));
+const slotName = (model, n) => (n === 1 ? model : `${model}@${n}`);
+function splitSlot(slot) {
+  const at = slot.match(/^(.*)@(\d)$/);
+  return at ? [at[1], Number(at[2])] : [slot, 1];
+}
+export const groqSlots = () => {
+  // One turn per question, so equal keys share the load instead of key 1 taking it all.
+  const keys = rotatedKeys('groq');
+  return groqModels().flatMap((m) => orderByRoom(keys.map((n) => slotName(m, n))));
+};
+
+// Gemini and NVIDIA do not report the room left, so their keys take turns:
+// each question starts on the next key along.
+const turns = new Map();
+export const resetKeyTurns = () => turns.clear();
+function rotatedKeys(provider) {
+  const numbers = keyNumbers(provider);
+  const turn = turns.get(provider) ?? 0;
+  turns.set(provider, turn + 1);
+  const start = numbers.length ? turn % numbers.length : 0;
+  return [...numbers.slice(start), ...numbers.slice(0, start)];
+}
+function rotatedSlots(provider, models) {
+  const numbers = rotatedKeys(provider);
+  return models.flatMap((m) => numbers.map((n) => slotName(m, n)));
+}
+// For callers that talk to Gemini directly (pictures, speech, embeddings).
+export const nextGeminiKey = () => keyFor('gemini', rotatedKeys('gemini')[0] ?? 1);
 
 // Per-minute room left on each key and model, read from Groq's own
 // x-ratelimit headers after every call. A burst of questions used to go to
@@ -66,8 +97,8 @@ function orderByRoom(slots) {
 // of the reply allowance (most replies use well under the cap).
 const estimateTokens = (system, user, maxTokens) => Math.ceil((String(system).length + String(user).length) / 3.5 + maxTokens * 0.6);
 export const geminiModels = () => [...new Set([geminiModel(), 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite', 'gemma-4-31b-it'])];
-export const hasGroq = () => Boolean(process.env.GROQ_API_KEY);
-export const hasGemini = () => Boolean(process.env.GEMINI_API_KEY);
+export const hasGroq = () => keyNumbers('groq').length > 0;
+export const hasGemini = () => keyNumbers('gemini').length > 0;
 
 // A provider that refuses our key or has no credit will refuse the next
 // request too, so it is skipped for a while instead of costing a round trip
@@ -91,6 +122,7 @@ export function resetProviderState() {
   disabledUntil.clear();
   modelPausedUntil.clear();
   room.clear();
+  turns.clear();
 }
 
 // One model out of allowance (or missing) pauses only that model, so the next
@@ -137,9 +169,13 @@ async function tryModels(provider, models, budgetMs, attempt) {
   // few seconds at once (logged 2026-11-20 with three Groq keys, all with daily
   // room left). Waiting out the shortest pause answers the question; giving up
   // books a zero. A second pass runs only when that wait fits the budget.
+  // A key the provider refuses is set aside with all its models. The other keys carry on.
+  const refused = new Set();
+  const keysInUse = new Set(models.map((m) => splitSlot(m)[1]));
   for (let pass = 0; pass < 2; pass += 1) {
     for (const model of models) {
-      if (modelPaused(provider, model)) continue;
+      const keyNumber = splitSlot(model)[1];
+      if (refused.has(keyNumber) || modelPaused(provider, model)) continue;
       const left = deadline - Date.now();
       if (reasons.length && left < 1_500) break;
       try {
@@ -152,7 +188,14 @@ async function tryModels(provider, models, budgetMs, attempt) {
           const daily = /per day|tpd|rpd|quota|exceeded/i.test(err.message);
           pauseModel(provider, model, daily ? 10 * 60_000 : Math.min(Math.max(retryAfterMs(err.message) ?? 3_000, 500), 60_000));
         } else if (status === 404) pauseModel(provider, model, 60 * 60_000);
-        else if (!(status >= 500) && status !== 400 && status !== null) throw err;
+        else if (status === 401 || status === 403) {
+          refused.add(keyNumber);
+          if (keysInUse.size === 1 && keyNumbers(provider).length <= 1) {
+            disableProvider(provider);
+            throw err;
+          }
+          for (const m of models) if (splitSlot(m)[1] === keyNumber) pauseModel(provider, m, 6 * 3_600_000);
+        } else if (!(status >= 500) && status !== 400 && status !== null) throw err;
         reasons.push(`${model}: ${err.message}`);
         last = err;
       }
@@ -180,7 +223,8 @@ async function post(url, { headers, body, budgetMs, provider, keepOnNotFound = f
     if (!res.ok) {
       const errBody = await res.json().catch(() => null);
       const why = String(errBody?.error?.message ?? errBody?.message ?? '').slice(0, 160);
-      if ([401, 403, 404].includes(res.status) && !(keepOnNotFound && res.status === 404)) disableProvider(provider, res.status === 404 ? 30 * 60_000 : 6 * 3_600_000);
+      // Refused keys (401, 403) are handled per key in tryModels.
+      if (res.status === 404 && !keepOnNotFound) disableProvider(provider, 30 * 60_000);
       throw new ProviderError(`${provider} request failed with status ${res.status}${why ? `: ${why}` : ''}`, { status: res.status, provider });
     }
     return await res.json();
@@ -198,9 +242,8 @@ export async function groqComplete(system, user, { maxTokens = 400, temperature 
   if (providerDisabled('groq')) throw new ProviderError('groq is paused after a refusal', { provider: 'groq' });
   const need = estimateTokens(system, user, maxTokens);
   const one = async (slot, ms) => {
-    const at = slot.match(/^(.*)@(\d)$/);
-    const model = at ? at[1] : slot;
-    const apiKey = at ? process.env[`GROQ_API_KEY_${at[2]}`] : process.env.GROQ_API_KEY;
+    const [model, keyNumber] = splitSlot(slot);
+    const apiKey = keyFor('groq', keyNumber);
     const r = room.get(slot);
     if (r && Date.now() < r.resetAt && r.tokens < need) {
       throw new ProviderError(`groq ${slot} has no room this minute. Please try again in ${Math.max(r.resetAt - Date.now(), 200)}ms`, { provider: 'groq', status: 429 });
@@ -232,20 +275,21 @@ const NVIDIA_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
 // before, stopped answering at all, so one model alone is never relied on.
 const NVIDIA_MODELS = ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'];
 const nvidiaModels = () => [...new Set([process.env.NVIDIA_MODEL, ...NVIDIA_MODELS].filter(Boolean))];
-export const hasNvidia = () => Boolean(process.env.NVIDIA_API_KEY);
+export const hasNvidia = () => keyNumbers('nvidia').length > 0;
 
 export async function nvidiaComplete(system, user, { maxTokens = 400, temperature = 0.1, budgetMs = 9_000 } = {}) {
   if (!hasNvidia()) throw new ProviderError('NVIDIA_API_KEY is not set', { provider: 'nvidia' });
   if (providerDisabled('nvidia')) throw new ProviderError('nvidia is paused after a refusal', { provider: 'nvidia' });
-  const models = nvidiaModels();
-  return tryModels('nvidia', models, budgetMs, async (model, ms) => {
+  const slots = rotatedSlots('nvidia', nvidiaModels());
+  return tryModels('nvidia', slots, budgetMs, async (slot, ms) => {
+    const [model, keyNumber] = splitSlot(slot);
     // A stuck model must leave time for the next one.
-    const share = model === models.at(-1) ? ms : Math.max(Math.round(ms * 0.55), 1_500);
+    const share = slot === slots.at(-1) ? ms : Math.max(Math.round(ms * 0.55), 1_500);
     const body = await post(NVIDIA_URL, {
       provider: 'nvidia',
       budgetMs: share,
       keepOnNotFound: true,
-      headers: { Authorization: `Bearer ${process.env.NVIDIA_API_KEY}` },
+      headers: { Authorization: `Bearer ${keyFor('nvidia', keyNumber)}` },
       body: {
         model,
         messages: [{ role: 'system', content: system }, { role: 'user', content: user }],
@@ -263,14 +307,15 @@ export async function nvidiaComplete(system, user, { maxTokens = 400, temperatur
 export async function geminiComplete(system, user, { maxTokens = 400, temperature = 0.1, budgetMs = 9_000, grounded = process.env.GEMINI_GROUNDING === '1', model = null } = {}) {
   if (!hasGemini()) throw new ProviderError('GEMINI_API_KEY is not set', { provider: 'gemini' });
   if (providerDisabled('gemini')) throw new ProviderError('gemini is paused after a refusal', { provider: 'gemini' });
-  const one = async (name, ms) => {
+  const one = async (slot, ms) => {
+    const [name, keyNumber] = splitSlot(slot);
     // Gemma models take no system instruction, so it is placed ahead of the text.
     const gemma = /gemma/i.test(name);
     const body = await post(geminiUrl(name), {
       provider: 'gemini',
       budgetMs: ms,
       keepOnNotFound: true,
-      headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY },
+      headers: { 'x-goog-api-key': keyFor('gemini', keyNumber) },
       body: {
         ...(gemma ? {} : { systemInstruction: { parts: [{ text: system }] } }),
         contents: [{ role: 'user', parts: [{ text: gemma ? `${system}
@@ -290,5 +335,5 @@ ${user}` : user }] }],
     if (!text) throw new ProviderError(`gemini ${name} returned no text`, { provider: 'gemini', status: 502 });
     return { text, cost_usd: 0, provider: 'gemini', model: name };
   };
-  return tryModels('gemini', model ? [model] : geminiModels(), budgetMs, one);
+  return tryModels('gemini', rotatedSlots('gemini', model ? [model] : geminiModels()), budgetMs, one);
 }

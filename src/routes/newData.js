@@ -4,6 +4,7 @@
 // search (web search restricted to x.com) and text embeddings (computed here).
 
 import { modelAnswer } from '../lib/bestEffort.js';
+import { hasGemini, nextGeminiKey } from '../lib/llmProviders.js';
 import { Router } from 'express';
 import { createHash } from 'node:crypto';
 import { liquidityFor, isInflatedPool } from '../lib/liquidityAsk.js';
@@ -651,9 +652,9 @@ export function countVector(raw) {
 
 const REAL_MODEL = 'gemini-embedding-001';
 async function realEmbedding(text) {
-  if (!process.env.GEMINI_API_KEY || process.env.NODE_TEST_CONTEXT) return null;
+  if (!hasGemini() || process.env.NODE_TEST_CONTEXT) return null;
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${REAL_MODEL}:embedContent`, {
-    method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': process.env.GEMINI_API_KEY }, signal: AbortSignal.timeout(8_000),
+    method: 'POST', headers: { 'content-type': 'application/json', 'x-goog-api-key': nextGeminiKey() }, signal: AbortSignal.timeout(8_000),
     body: JSON.stringify({ content: { parts: [{ text }] }, outputDimensionality: 768 }),
   });
   const values = res.ok ? (await res.json())?.embedding?.values : null;
