@@ -1,6 +1,7 @@
 // One list of the added intents: URL path, canonical intent name, router, description.
 import * as n from './newIntents.js';
 import * as d from './newData.js';
+import { washTradingRouter } from './washTradingRoute.js';
 import { mediaForensicRouter, mediaAuthenticityFactsRouter } from './mediaForensicRoute.js';
 
 export const NEW_INTENTS = [
@@ -22,7 +23,7 @@ export const NEW_INTENTS = [
   ['/image-captioning', 'IMAGE_CAPTIONING', n.imageCaptionRouter, 'Writes a caption and alt text for an image from its description or link. Params: image, description, or query.'],
   ['/agent-task', 'AGENT_TASK', n.agentTaskRouter, 'Carries out a described task and returns the finished result. Params: task, or query.'],
   ['/task-completion', 'TASK_COMPLETION', n.taskCompletionRouter, 'Judges whether a task was fully completed from the delivered result. Params: task, result.'],
-  ['/wash-trading', 'WASH_TRADING_DETECTION', n.washTradingRouter, 'Looks for wash trading patterns in trade data or a token. Params: trades, token, or query.'],
+  ['/wash-trading', 'WASH_TRADING_DETECTION', washTradingRouter, 'Looks for wash trading patterns in trade data or a token. Params: trades, token, or query.'],
   ['/fraud-risk', 'FRAUD_RISK', n.fraudRiskRouter, 'Scores the fraud risk of a transaction, account, merchant or offer from 0 to 100. Params: transaction, or query.'],
   ['/transaction-risk', 'TRANSACTION_RISK', n.transactionRiskRouter, 'Scores the risk of a payment or on-chain transaction from 0 to 100. Params: transaction, or query.'],
   ['/vendor-verify', 'VENDOR_VERIFY', n.vendorVerifyRouter, 'Checks a vendor before payment for mismatches and fraud patterns. Params: vendor, or query.'],

@@ -68,7 +68,7 @@ import checkPortCongestionRouter from './routes/checkPortCongestion.js';
 import checkVesselTelemetryRouter from './routes/checkVesselTelemetry.js';
 import checkSatelliteImageryRouter from './routes/checkSatelliteImagery.js';
 import {
-  securityReviewRouter, llmOutputEvaluationRouter, contractObligationAuditRouter,
+  llmOutputEvaluationRouter, contractObligationAuditRouter,
   codeGenerationRouter, codeReviewRouter, textAuthenticityRouter,
 } from './routes/llmIntents.js';
 import checkSanctionsScreeningMatchRouter from './routes/checkSanctionsScreeningMatch.js';
@@ -93,6 +93,7 @@ import checkCryptoTransferVerifyRouter from './routes/checkCryptoTransferVerify.
 import checkOnchainMetricVerifyRouter from './routes/checkOnchainMetricVerify.js';
 import checkQuestionAnsweringRouter from './routes/checkQuestionAnswering.js';
 import checkUrlSafeRouter from './routes/checkUrlSafe.js';
+import { securityReviewFactsRouter } from './routes/securityReviewRoute.js';
 import checkMalwareDetectionRouter from './routes/checkMalwareDetection.js';
 import checkDnsRecordsRouter from './routes/checkDnsRecords.js';
 import checkThreatIpReputationRouter from './routes/checkThreatIpReputation.js';
@@ -450,7 +451,7 @@ export function buildApp() {
   app.use('/port-congestion', batch5RateLimit, forwardAsyncErrors(checkPortCongestionRouter));
   app.use('/vessel-telemetry', batch5RateLimit, forwardAsyncErrors(checkVesselTelemetryRouter));
   app.use('/satellite-imagery', batch5RateLimit, forwardAsyncErrors(checkSatelliteImageryRouter));
-  app.use('/security-review', batch5RateLimit, forwardAsyncErrors(securityReviewRouter));
+  app.use('/security-review', batch5RateLimit, forwardAsyncErrors(securityReviewFactsRouter));
   app.use('/llm-output-evaluation', batch5RateLimit, forwardAsyncErrors(llmOutputEvaluationRouter));
   app.use('/contract-obligation-audit', batch5RateLimit, forwardAsyncErrors(contractObligationAuditRouter));
   app.use('/code-generation', batch5RateLimit, forwardAsyncErrors(codeGenerationRouter));
