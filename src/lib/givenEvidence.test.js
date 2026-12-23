@@ -25,7 +25,9 @@ test('a supplied parcel timeline is used, a bare tracking number is not', () => 
 });
 
 test('a described contract is reviewed, pasted full source and addresses go to the route', () => {
-  assert.ok(g('/smart-contract-audit', 'Audit a token staking contract where rewards are calculated using integer division: reward = (stakedAmount * rate) / totalStaked * elapsed; where totalStaked is large.'));
+  assert.ok(g('/smart-contract-audit', 'Audit a token staking contract where withdraw() sends ether with msg.sender.call before it sets the balance to zero.'));
+  // A quoted formula that divides first is stated by the route itself.
+  assert.equal(g('/smart-contract-audit', 'Audit a token staking contract where rewards are calculated using integer division: reward = (stakedAmount * rate) / totalStaked * elapsed; where totalStaked is large.'), null);
   assert.equal(g('/smart-contract-audit', 'Review this pinned source: pragma solidity ^0.4.24; contract A { mapping(address => uint) balance; function add(uint v) public { balance[msg.sender] += v; } }'), null);
 });
 

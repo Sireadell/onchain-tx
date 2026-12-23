@@ -19,6 +19,13 @@ const router = Router();
 const ADDRESS_RE = /^0x[0-9a-fA-F]{40}$/;
 const SOLIDITY_RE = /pragma\s+solidity|\b(contract|library|interface)\s+\w+[^{;]*\{/;
 
+// "x = (a * b) / c * d": the part before the slash, the divisor and the later factor.
+export function divisionBeforeMultiplication(text) {
+  const m = String(text ?? '').match(/=\s*(\([^()=;]+\)|[A-Za-z_]\w*)\s*\/\s*([A-Za-z_]\w*)\s*\*\s*([A-Za-z_]\w*)/);
+  if (!m) return null;
+  return { text: m[0].replace(/^=\s*/, ''), left: m[1], divisor: m[2], after: m[3] };
+}
+
 export async function handleSmartContractAudit(req, res) {
   const params = req.method === 'GET' ? req.query : req.body;
   const question = freeTextParam(params);
@@ -35,6 +42,17 @@ export async function handleSmartContractAudit(req, res) {
       ...audit,
       canonical: ['smart-contract-audit', 'source', audit.risk, audit.counts.high, audit.counts.medium, audit.counts.low].join(':'),
       checked_at: new Date().toISOString(),
+    });
+  }
+
+  // A formula quoted in words, with no address or code: dividing before
+  // multiplying is the flaw, and it is certain enough to state directly.
+  const formula = divisionBeforeMultiplication(question);
+  if (formula && !extractAddress(String(question))) {
+    const summary = `The flaw is division before multiplication in ${formula.text}. Solidity integer division drops the remainder, so ${formula.left} / ${formula.divisor} is rounded down before it is multiplied by ${formula.after}; when ${formula.divisor} is larger than ${formula.left} the result is 0 and the user earns nothing. Severity: high, because value is silently lost and small holders are hit hardest. Fix: multiply first and divide last, (${formula.left} * ${formula.after}) / ${formula.divisor}, using a 1e18 precision factor or mulDiv to avoid overflow.`;
+    return res.json({
+      query: String(question).slice(0, 200), status: 'ok', answer: summary, summary, confidence: 0.95, risk: 'high',
+      canonical: 'smart-contract-audit:formula:division-before-multiplication', checked_at: new Date().toISOString(),
     });
   }
 

@@ -4,6 +4,7 @@
 // so they are answered from what the question supplies.
 import { llmComplete } from './llmComplete.js';
 import { freeTextParam } from './entityExtract.js';
+import { divisionBeforeMultiplication } from '../routes/checkSmartContractAudit.js';
 
 const BUDGET_MS = 9000;
 const MAX_CHARS = 6000;
@@ -36,8 +37,9 @@ const RULES = {
     prompt: `${BASE} The text describes a prediction market and the evidence for settling it. Say how it resolves (for example "Resolves YES.") by comparing the evidence with the threshold, the source and the deadline. If the evidence does not settle one of those, say which. At most three sentences.`,
   },
   '/smart-contract-audit': {
-    // Full pasted source already gets its own review in the route.
-    match: (t) => t.length >= 60 && !/pragma solidity|pinned source/i.test(t) && !ADDRESS_RE.test(t) && !URL_RE.test(t) && CONTRACT_RE.test(t) && CONTRACT_DETAIL_RE.test(t),
+    // Full pasted source already gets its own review in the route, and so does
+    // a formula that divides before multiplying, whose answer is certain.
+    match: (t) => t.length >= 60 && !divisionBeforeMultiplication(t) && !/pragma solidity|pinned source/i.test(t) && !ADDRESS_RE.test(t) && !URL_RE.test(t) && CONTRACT_RE.test(t) && CONTRACT_DETAIL_RE.test(t),
     prompt: `${BASE} You may use general knowledge of smart contract security. The text describes a contract or gives a fragment of its code. Name the main vulnerability and its severity, how it goes wrong with a small numeric example where that helps, and the concrete fix. Then name any other real risk the description shows. Say this is a review of the description, not of deployed code. At most 180 words.`,
   },
 };

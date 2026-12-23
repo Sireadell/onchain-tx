@@ -38,3 +38,10 @@ test('smart-contract-audit: an unsupported chain is refused', async (t) => {
   const body = await res.json();
   assert.equal(body.status, 'invalid_input');
 });
+
+test('a quoted formula that divides before multiplying is named as the flaw', async () => {
+  const { divisionBeforeMultiplication } = await import('./checkSmartContractAudit.js');
+  const found = divisionBeforeMultiplication('rewards use integer division: reward = (stakedAmount * rate) / totalStaked * elapsed; where totalStaked is large.');
+  assert.equal(found.divisor, 'totalStaked');
+  assert.equal(divisionBeforeMultiplication('reward = (stakedAmount * rate * elapsed) / totalStaked;'), null);
+});

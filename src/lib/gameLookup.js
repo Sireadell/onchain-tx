@@ -418,7 +418,10 @@ export async function lookupGame(text) {
 export async function wikiWinner(question) {
   const api = 'https://en.wikipedia.org/w/api.php';
   const headers = { 'User-Agent': 'TxLens/1.0 (telegraph miner)', Accept: 'application/json' };
-  const terms = clean(question).replace(/^(who|which (?:team|side|player)|what)\s+(won|is|was|were)\s+(the\s+)?/i, '').replace(/[?!"]/g, '');
+  const terms = clean(question).replace(/^(who|which (?:team|side|player)|what)\s+(won|is|was|were)\s+(the\s+)?/i, '').replace(/[?!"]/g, '')
+    // A second part of the question ("and what was the score") drags the
+    // search to other pages.
+    .replace(/\s+and\s+(?:what|by|where|when|how)\b.*$/i, '');
   const search = await getJson(`${api}?action=query&list=search&srsearch=${encodeURIComponent(terms)}&srlimit=8&format=json&origin=*`, { headers });
   const titles = (search?.query?.search ?? []).map((h) => h.title);
   // A question about one year must be answered from that year's page: the
