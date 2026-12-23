@@ -157,3 +157,13 @@ test('bareClaim drops a dated "claim:" label and a trailing "Accurate?"', async 
   assert.equal(bareClaim('Claim: Stephen Colbert is banned from CBS.'), 'Stephen Colbert is banned from CBS.');
   assert.equal(bareClaim('Is this claim true? "The Eiffel Tower is located in Berlin."'), 'The Eiffel Tower is located in Berlin.');
 });
+
+test('settleReversal keeps the correction unless the evidence sides with the first verdict', async () => {
+  const { settleReversal } = await import('./checkFactCheck.js');
+  assert.equal(settleReversal('True', 'False', 'contradicts'), 'False');
+  assert.equal(settleReversal('True', 'False', 'supports'), 'True');
+  assert.equal(settleReversal('True', 'False', null), 'False');
+  assert.equal(settleReversal('False', 'True', 'contradicts'), 'False');
+  assert.equal(settleReversal('Mostly False', 'True', 'supports'), 'True');
+  assert.equal(settleReversal('False', 'True', 'neither'), 'True');
+});

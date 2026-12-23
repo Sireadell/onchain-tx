@@ -96,6 +96,28 @@ async function judgeVerdict(claim, evidence) {
   }
 }
 
+const BEARING_PROMPT = 'You get a claim and evidence. Say how the evidence bears on the claim, not whether the evidence itself is right. '
+  + 'Reply with exactly one word and nothing else: Supports if the evidence shows the claim is right (for a yes/no question, that the answer is yes), '
+  + 'Contradicts if it shows the claim is wrong (for a yes/no question, that the answer is no), Neither if it does not settle it.' + INJECTION_GUARD;
+
+// Asked for a verdict on the evidence alone, the model graded the evidence
+// ("True") instead of the claim, so this asks which way the evidence points.
+async function evidenceBearing(claim, evidence) {
+  try {
+    const out = await llmComplete(BEARING_PROMPT, frameInput(`Claim: ${claim}\nEvidence: ${evidence}`), { maxTokens: 8, disableSearch: true, temperature: 0, budgetMs: 6_000 });
+    return String(out.text).match(/\b(supports|contradicts|neither)\b/i)?.[1].toLowerCase() ?? null;
+  } catch {
+    return null;
+  }
+}
+
+// A reversal stands unless the evidence clearly sides with the first verdict.
+// No reply counts as no objection.
+export function settleReversal(verdict, judged, bearing) {
+  const agreesWithFirst = /true$/i.test(verdict) ? 'supports' : 'contradicts';
+  return bearing === agreesWithFirst ? verdict : judged;
+}
+
 // The instruction wraps the claim rather than the claim wrapping the
 // instruction. The claim is quoted and named as data after the instruction
 // has already said what shape the reply takes, which is the cheapest
@@ -204,7 +226,7 @@ async function handleFactCheck(req, res) {
   let judged = await judgeVerdict(claim, result.answer);
   // Turning a clear True into False, or the reverse, takes a second look at
   // the evidence alone, without the first verdict in view.
-  if (evidence && isReversal(verdict, judged) && await judgeVerdict(claim, evidence) !== judged) judged = verdict;
+  if (evidence && isReversal(verdict, judged)) judged = settleReversal(verdict, judged, await evidenceBearing(claim, evidence));
   if (judged && judged !== verdict) {
     // The judge read the evidence; its word replaces a missing or
     // contradicted lead, and the evidence sentences stay as they were.
