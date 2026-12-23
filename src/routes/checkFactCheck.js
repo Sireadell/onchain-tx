@@ -81,6 +81,11 @@ async function knowledgeAnswer(claim) {
   }
 }
 
+export function isReversal(from, to) {
+  const side = (v) => (/true$/i.test(v ?? '') ? 1 : /false$/i.test(v ?? '') ? -1 : 0);
+  return side(from) * side(to) === -1;
+}
+
 async function judgeVerdict(claim, evidence) {
   if (!hasLlmProvider()) return null;
   try {
@@ -195,11 +200,15 @@ async function handleFactCheck(req, res) {
   const leading = result.answer.match(LEADING_VERDICT_RE);
   let verdict = leading ? canonicalVerdict(leading[1]) : null;
   let summary = result.answer;
-  const judged = await judgeVerdict(claim, result.answer);
+  const evidence = leading ? result.answer.slice(leading[0].length).replace(/^[\s.:,-]+/, '') : result.answer;
+  let judged = await judgeVerdict(claim, result.answer);
+  // Turning a clear True into False, or the reverse, takes a second look at
+  // the evidence alone, without the first verdict in view.
+  if (evidence && isReversal(verdict, judged) && await judgeVerdict(claim, evidence) !== judged) judged = verdict;
   if (judged && judged !== verdict) {
     // The judge read the evidence; its word replaces a missing or
     // contradicted lead, and the evidence sentences stay as they were.
-    summary = `${judged}. ${leading ? result.answer.slice(leading[0].length).replace(/^[\s.:,-]+/, '') : result.answer}`;
+    summary = `${judged}. ${evidence}`;
     verdict = judged;
   }
   if (!verdict) {
@@ -213,7 +222,7 @@ async function handleFactCheck(req, res) {
     .join('; ');
   const sourceNote = result.results.length
     ? `Checked against live sources at request time, the most relevant being: ${cited}.`
-    : 'Checked against live sources at request time.';
+    : 'No source links were returned for this check.';
 
   res.json({
     claim,

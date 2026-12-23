@@ -4,6 +4,7 @@
 // so an answer never claims to have inspected media or live systems it cannot
 // reach.
 
+import { barcodeAnswer } from '../lib/barcode.js';
 import { Router } from 'express';
 import { lookupGithubCi } from '../lib/githubChecks.js';
 import { cronEntryFor } from '../lib/cronEntry.js';
@@ -295,13 +296,24 @@ export const contentVerificationRouter = judge({
   emptyHint: 'I cannot verify content because none was supplied. Pass the content or claim as the content or query parameter.',
 });
 
-export const productAuthenticityRouter = judge({
+const productJudge = judge({
   intent: 'PRODUCT_AUTHENTICITY', canonical: 'product-authenticity',
   role: 'You assess whether a product listing or item is genuine or counterfeit.',
   task: 'Weigh the price against typical retail, seller reputation, packaging and serial or label details, spelling and logo cues, and known counterfeit patterns for that brand and product.',
   verdicts: ['Likely authentic', 'Uncertain', 'Likely counterfeit', 'Counterfeit'],
   keys: ['product', 'listing', 'brand', 'seller', 'serial', 'sku', 'url'],
   emptyHint: 'I cannot assess authenticity because no product or listing was supplied. Pass it as the product or query parameter.',
+});
+
+// A check digit is arithmetic, so it is worked out here and not judged.
+export const productAuthenticityRouter = Router();
+productAuthenticityRouter.use((req, res, next) => {
+  const params = (req.method === 'GET' ? req.query : req.body) ?? {};
+  const hit = barcodeAnswer(collectInput(params, ['product', 'listing', 'brand', 'seller', 'serial', 'sku', 'url']));
+  if (!hit) return productJudge(req, res, next);
+  return res.json({ status: 'ok', answer: hit.answer, summary: hit.answer, confidence: 0.97,
+    verdict: hit.valid ? 'Valid check digit' : 'Invalid check digit', expected_check_digit: hit.expected,
+    canonical: `product-authenticity:gtin:${hit.code}`, checked_at: new Date().toISOString() });
 });
 
 export const plagiarismRouter = judge({
@@ -559,7 +571,7 @@ export const washTradingRouter = judge({
 export const fraudRiskRouter = judge({
   intent: 'FRAUD_RISK', canonical: 'fraud-risk',
   role: 'You score the fraud risk of a transaction, account, merchant or offer.',
-  task: 'Weigh the amount, velocity, mismatch between identity and location, new-account behaviour, payment method, and known scam patterns in what is supplied. End with "Risk score: N/100." where N is your score from 0 to 100.',
+  task: 'Weigh the amount, velocity, mismatch between identity and location, new-account behaviour, payment method, and known scam patterns in what is supplied. Matching location and identity details, a verified phone or email and a normal form time point to a genuine user. A new account is not a risk sign by itself, and neither is a detail that was simply not supplied. Choose Low risk when nothing supplied is actually suspicious. End with "Risk score: N/100." where N is your score from 0 to 100.',
   verdicts: ['High risk', 'Medium risk', 'Low risk'],
   keys: ['transaction', 'account', 'merchant', 'order', 'details', 'amount'],
   emptyHint: 'I cannot score fraud risk because no details were supplied. Pass them as the transaction or query parameter.',
