@@ -233,6 +233,11 @@ test('handoff: a holder question routed to the balance moves to holders', () => 
   assert.equal(detectHandoff('/wallet-balance', text, { q: text }), 'holders');
 });
 
+test('handoff: "how many unique Ethereum addresses hold X" stays on the holder count', () => {
+  const text = 'How many unique Ethereum addresses currently hold Chainlink LINK (0x514910771AF9Ca656af840dff83E8264EcF986CA)?';
+  assert.equal(detectHandoff('/token-holders', text, { query: text }), null, text);
+});
+
 test('handoff: "how many wallets hold X" stays on the holder count', () => {
   // Reads like a balance question because of "hold", but it is asking how
   // many addresses hold the token, which is where it already is.

@@ -28,6 +28,8 @@ export const KNOWN_TOKENS = {
     LDO: { address: '0x5A98FcBEA516Cf06857215779Fd812CA3beF1B32', decimals: 18 },
     CRV: { address: '0xD533a949740bb3306d119CC777fa900bA034cd52', decimals: 18 },
     USDE: { address: '0x4c9EDD5852cd905f086C759E8383e09bff1E68B3', decimals: 18 },
+    FXS: { address: '0x3432B6A60D23Ca0dFCa7761B7ab56459D9C964D0', decimals: 18 },
+    CVC: { address: '0x41e5560054824eA6B0732E656E3Ad64E20e94E45', decimals: 8 },
     FRAX: { address: '0x853d955aCEf822Db058eb8505911ED77F175b99e', decimals: 18 },
     ENA: { address: '0x57e114B691Db790C35207b2e685D4A43181e6061', decimals: 18 },
   },

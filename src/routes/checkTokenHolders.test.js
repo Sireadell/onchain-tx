@@ -109,6 +109,8 @@ test('token-holders: reads the token name out of a question', async () => {
   assert.equal(tokenNameFromQuestion('Number of holders of the PEPE token'), 'PEPE');
   assert.equal(tokenNameFromQuestion('How many people hold Shiba Inu?'), 'Shiba Inu');
   assert.equal(tokenNameFromQuestion('What is the holder count of Ondo?'), 'Ondo');
+  assert.equal(tokenNameFromQuestion('How many distinct holding addresses hold Frax Share (FXS) on Ethereum?'), 'FXS');
+  assert.equal(tokenNameFromQuestion('How many unique Ethereum addresses currently hold Ondo?'), 'Ondo');
 });
 
 test('token-holders: a well-known ticker resolves without a search', async (t) => {

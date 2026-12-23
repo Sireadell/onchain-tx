@@ -27,12 +27,15 @@ export function tokenNameFromQuestion(text) {
   const t = String(text ?? '').replace(/[?!.]+\s*$/, '').trim();
   const patterns = [
     /holders?\s+(?:count\s+)?(?:does|do|of|for|in)\s+(.+?)(?:\s+(?:have|has|got)\b|$)/i,
-    /(?:how many|number of)\s+(?:people|wallets|addresses|accounts)\s+(?:hold|own)\s+(.+)$/i,
+    /(?:how many|number of)\s+(?:[a-z-]+\s+){0,3}(?:people|wallets|addresses|accounts)\s+(?:[a-z]+\s+){0,2}(?:hold|own)\s+(.+)$/i,
     /^(?:how many\s+)?(.+?)\s+(?:token\s+)?holders?\b/i,
   ];
   for (const re of patterns) {
     const m = t.match(re);
     if (!m) continue;
+    // "Frax Share (FXS)": the ticker in brackets is the exact name to look up.
+    const ticker = m[1].match(/\(\$?([A-Z][A-Z0-9.]{1,9})\)/)?.[1];
+    if (ticker) return ticker;
     const name = m[1]
       .replace(/\s+(?:on|in)\s+(?:the\s+)?[a-z ]+?(?:\s+(?:chain|network|mainnet))?$/i, '')
       .replace(/^(?:the|a)\s+/i, '')

@@ -236,3 +236,23 @@ test('content-extract: the LLM extraction of a passage is read as text, not as a
   assert.match(body.summary, /^The passage is about graviton corrections/);
   assert.ok(!/object Object/.test(body.summary));
 });
+
+test('a list of field names in the question is recognised as a named-field request', async () => {
+  const { asksNamedFields, suppliesText } = await import('./checkContentExtraction.js');
+  assert.equal(asksNamedFields('Extract indicator, region_a, region_b, and comparability_caveat from: "Indicator: MCV2 coverage 2025 | Region A: 91.4%"'), true);
+  assert.equal(asksNamedFields('Extract the main content of https://example.com/a_page'), false);
+  const pasted = "Read the reference below and pull out date without correcting the transcript. Reference copied from https://api.crossref.org/works/10.1038: 'The Ocean Carbon and Acidification Data System'; publication date 2023-03-15.";
+  assert.equal(suppliesText(pasted), true);
+  assert.equal(asksNamedFields(pasted), true);
+});
+
+test('pasted text is answered from the text, not by opening its source link', async (t) => {
+  const link = 'https://api.crossref.org/works/10.1038';
+  const calls = stubPages(t, { [link]: { html: '{}' } });
+  const base = startServer(t);
+  const q = `Read the reference below and pull out date without correcting the transcript. Reference copied from ${link} 'The Ocean Carbon and Acidification Data System'; publication date 2023-03-15.`;
+  const res = await fetch(`${base}/content-extract?query=${encodeURIComponent(q)}`);
+  const body = await res.json();
+  assert.equal(body.extracted_from, 'supplied text');
+  assert.equal(calls.length, 0);
+});

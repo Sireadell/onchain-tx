@@ -19,7 +19,7 @@ import { parseAsk, resolveTokenByName, burnReport, holderCount, fmt, tokenCandid
 
 const router = Router();
 
-const TOKEN_NAMES = { TETHER: 'USDT', 'USD COIN': 'USDC', CHAINLINK: 'LINK', UNISWAP: 'UNI', 'WRAPPED ETHER': 'WETH', 'WRAPPED BITCOIN': 'WBTC', MAKER: 'MKR', 'LIDO STAKED ETHER': 'STETH' };
+const TOKEN_NAMES = { 'FRAX SHARE': 'FXS', CIVIC: 'CVC', TETHER: 'USDT', 'USD COIN': 'USDC', CHAINLINK: 'LINK', UNISWAP: 'UNI', 'WRAPPED ETHER': 'WETH', 'WRAPPED BITCOIN': 'WBTC', MAKER: 'MKR', 'LIDO STAKED ETHER': 'STETH' };
 
 const CHAIN_IDS = { 1: 'eth', 8453: 'base', 42161: 'arbitrum', 10: 'optimism', 137: 'polygon', 43114: 'avalanche' };
 

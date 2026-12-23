@@ -68,8 +68,10 @@ function walletOrHolderCue(text) {
   // not a request for the contract's native wallet balance. Keep this
   // narrow so general questions about wallets using or interacting with a
   // token remain on the endpoint the dispatcher chose.
-  const countsWalletsOrAddresses = /\bhow many (?:unique\s+|distinct\s+)?(?:wallets|addresses)\b/i.test(text);
-  const hasTokenOrContract = /\b(?:token|contract)\b/i.test(text);
+  const countsWalletsOrAddresses = /\bhow many (?:[a-z-]+\s+){0,3}(?:wallets|addresses)\b/i.test(text);
+  // "hold Chainlink LINK (0x...)": a named asset with its address in brackets is a token.
+  const hasTokenOrContract = /\b(?:token|contract)\b/i.test(text)
+    || /\bhold(?:s|ing)?\s+[^?]{1,60}\(0x[0-9a-f]{40}\)/i.test(text);
   const knownAssetTickers = new Set([
     'BTC', 'ETH', 'SOL', 'XRP', 'BNB', 'ADA', 'DOGE', 'MATIC', 'POL',
     'AVAX', 'DOT', 'LINK', 'LTC', 'TRX', 'SHIB', 'UNI', 'ATOM', 'USDT',

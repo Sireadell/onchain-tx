@@ -176,3 +176,12 @@ test('regulatory filings: a topic does not match an unrelated company', () => {
   assert.equal(namesCompany('Virtual-asset trading platforms licensing', { name: 'MASCO CORP /DE/', ticker: 'MAS' }), false);
   assert.equal(namesCompany('Has Apple Inc. filed its 10-Q', { name: 'Apple Inc.', ticker: 'AAPL' }), true);
 });
+
+test('a filing question naming one date reads that date and names the 8-K items', async () => {
+  const { filingDateFromText, describeItems } = await import('./checkRegulatoryFilingMonitor.js');
+  assert.equal(filingDateFromText('What did the 2026-08-03 Form 8-K from Palantir disclose?'), '2026-08-03');
+  assert.equal(filingDateFromText('What did the August 3, 2026 8-K disclose?'), '2026-08-03');
+  assert.equal(filingDateFromText('8-K filings between 2026-08-03 and 2026-09-01'), null);
+  assert.equal(filingDateFromText('latest 8-K from Palantir'), null);
+  assert.deepEqual(describeItems('2.02,9.01'), ['Item 2.02 Results of Operations and Financial Condition', 'Item 9.01 Financial Statements and Exhibits']);
+});
