@@ -80,6 +80,9 @@ const FOREIGN_RES = [
   new RegExp(String.raw`\b(?:de|du|des)\s+((?:la\s+|l'|le\s+)?[A-ZÀ-Ý].+?)\s+(?:à|au|aux)\s+(.+?)${END}`),
 ];
 
+// "A truck leaves Delhi for Lucknow", "departing Lagos towards Ibadan".
+const LEAVES_FOR_RE = new RegExp(String.raw`\b(?:leaves?|leaving|departs?|departing|sets? off from)\s+(.+?)\s+(?:for|to|towards?|bound for)\s+(.+?)${END}`, 'i');
+
 function extractPairFromQuestion(text) {
   for (const re of FOREIGN_RES) {
     const m = text.match(re);
@@ -91,6 +94,8 @@ function extractPairFromQuestion(text) {
   if (between) return { origin: between[1].trim(), destination: between[2].trim() };
   const isFrom = text.match(IS_FROM_RE);
   if (isFrom) return { origin: isFrom[2].trim(), destination: isFrom[1].trim() };
+  const leaves = text.match(LEAVES_FOR_RE);
+  if (leaves) return { origin: leaves[1].trim(), destination: leaves[2].trim() };
   return extraPair(text);
 }
 
@@ -124,7 +129,7 @@ function formatDuration(minutes) {
 
 function summarize(originName, destName, route) {
   const timeText = formatDuration(route.duration_min);
-  const base = `Driving from ${originName} to ${destName} is approximately ${route.distance_km} km and takes about ${timeText} (${Math.round(route.duration_s)} seconds) under normal conditions.`;
+  const base = `Driving from ${originName} to ${destName} is approximately ${route.distance_km} km and takes about ${timeText} (${Math.round(route.duration_s)} seconds) under normal conditions. Route source: OSRM on OpenStreetMap road data, a free-flow time with no live traffic.`;
   if (!route.ferry) return base;
   // Honest, not a guess: OSRM's own step data named a real ferry crossing
   // (see lib/routing.js). Reporting the bare total as an ordinary driving

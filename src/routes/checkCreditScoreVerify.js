@@ -36,8 +36,36 @@ function generalQuestionText(rawInput) {
   return `What is the ${text} credit score, what score range counts as good, and what factors lower a score?`;
 }
 
+// When the question brings its own bands and a score, the band is a plain
+// lookup in those bands and no search is needed.
+export function bandAnswer(text) {
+  const t = String(text ?? '');
+  const score = Number(/\bwhich band is (\d{3})\b/i.exec(t)?.[1] ?? /\bscore (?:of|is) (\d{3})\b/i.exec(t)?.[1]);
+  if (!score || !/\bband\b/i.test(t)) return null;
+  const bands = [...t.matchAll(/\b(very[_ ]poor|very[_ ]good|poor|fair|good|excellent|exceptional)\s*:?\s*(?:(<)\s*(\d{3})|(\d{3})\s*[-\u2013]\s*(\d{3})|(\d{3})\s*\+)/gi)]
+    .map((m) => ({
+      name: m[1].toLowerCase(),
+      low: m[2] ? 300 : Number(m[4] ?? m[6]),
+      high: m[2] ? Number(m[3]) - 1 : Number(m[5] ?? 850),
+    }));
+  if (bands.length < 3) return null;
+  const hits = bands.filter((b) => score >= b.low && score <= b.high);
+  if (new Set(hits.map((b) => b.name)).size !== 1) return null;
+  const { name, low, high } = hits[0];
+  return { band: name, score, summary: `${name}. A score of ${score} falls in the ${name} band, which runs from ${low} to ${high} in the bands given.` };
+}
+
 async function answerGeneralCreditQuestion(res, rawInput) {
   const question = generalQuestionText(rawInput);
+  const given = bandAnswer(rawInput);
+  if (given) {
+    return res.json({
+      status: 'ok', verdict: given.band, answer: given.summary, summary: given.summary, found: true,
+      confidence: 0.95, canonical: ['credit-score-verify', 'band', given.score].join(':'),
+      band: given.band, credit_score: given.score, query: question, credit_score_available: false,
+      checked_at: new Date().toISOString(),
+    });
+  }
   let result = null;
   if (hasWebSearchProvider()) {
     try {

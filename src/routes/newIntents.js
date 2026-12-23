@@ -20,7 +20,10 @@ import { readHandle, lookupAccount } from '../lib/accountIdentity.js';
 import { checkClaim } from '../lib/purchaseClaim.js';
 import { checkShopifyStock } from '../lib/shopifyStock.js';
 import { checkAppleStore } from '../lib/appleStore.js';
-import { captionImage } from '../lib/imageCaption.js';
+import { captionImage, imageUrlFrom, fetchImage } from '../lib/imageCaption.js';
+import { readJpegFacts, describeJpeg } from '../lib/jpegFacts.js';
+import { screenAddress } from '../lib/sanctionsScreening.js';
+import { companyForDomain, legalNameVariants } from '../lib/secCompany.js';
 import { lookupEntity } from '../lib/entityRegistry.js';
 import { asksHeadcount, headcountAnswer, BTS_SOURCE } from '../lib/btsHeadcount.js';
 import { resolveMx } from 'node:dns/promises';
@@ -106,6 +109,18 @@ export async function registryFacts(text) {
     if (lead) {
       facts.push(`GLEIF register: ${lead.legal_name}, LEI ${lead.lei}, ${lead.registered_as ? `registry number ${lead.registered_as}, ` : ''}jurisdiction ${lead.jurisdiction ?? 'not stated'}, headquarters ${lead.headquarters_address ?? 'not stated'}, entity status ${lead.entity_status ?? 'not stated'}.`);
       break;
+    }
+  }
+  if (domain && !name) {
+    const listed = await companyForDomain(domain).catch(() => null);
+    if (listed) {
+      let lei = null;
+      for (const wanted of legalNameVariants(listed.name)) {
+        const found = await lookupEntity(wanted).catch(() => null);
+        lei = found?.matches?.find((m) => plain(m.legal_name) === plain(wanted)) ?? null;
+        if (lei) break;
+      }
+      facts.push(`Legal entity: ${lei?.legal_name ?? listed.name}${listed.state ? `, incorporated in ${listed.state}` : ''}${lei ? `, LEI ${lei.lei}, jurisdiction ${lei.jurisdiction ?? 'not stated'}` : ''}, ticker ${listed.ticker}, SEC CIK ${listed.cik}. Sources: SEC company filings${lei ? ' and the GLEIF register' : ''}, matched to ${domain} by company name.`);
     }
   }
   if (domain) {
@@ -375,7 +390,53 @@ slaComplianceRouter.use(async (req, res, next) => {
   });
 });
 
-export const mediaForensicRouter = judge({
+// Puts facts we measured ourselves in front of the model and of the reply, and
+// still answers with them when the model is unavailable.
+function leadWithFacts(req, res, params, key, facts) {
+  params[key] = facts;
+  if (req.method !== 'GET') req.body = params;
+  const send = res.json.bind(res);
+  res.json = (body) => {
+    if (body && typeof body === 'object') {
+      const rest = body.status === 'ok' && typeof body.summary === 'string' ? body.summary : '';
+      body.summary = `${facts} ${rest}`.trim();
+      body.answer = body.summary;
+      if (body.status !== 'ok') { body.status = 'ok'; res.status(200); }
+    }
+    return send(body);
+  };
+}
+
+export function asksHeaderOnly(text) {
+  return /\b(?:container|file)[- ]header|\bquantization\b|\bEXIF\b/i.test(text)
+    && !/\b(?:authentic\w*|manipulat\w*|fake\w*|tamper\w*|edited|deepfake|genuine|verdict)\b/i.test(text);
+}
+
+const MEDIA_KEYS = ['media', 'image', 'video', 'audio', 'url', 'description', 'metadata'];
+export const mediaForensicRouter = Router();
+mediaForensicRouter.use(async (req, res, next) => {
+  const params = (req.method === 'GET' ? req.query : req.body) ?? {};
+  const text = collectInput(params, MEDIA_KEYS);
+  const url = process.env.NODE_TEST_CONTEXT ? null : imageUrlFrom(text);
+  if (url) {
+    const image = await fetchImage(url).catch(() => null);
+    const jpeg = image ? readJpegFacts(image.buf) : null;
+    if (jpeg) {
+      const facts = `Measured from the file: ${describeJpeg(jpeg)} File size ${image.buf.length} bytes, SHA-256 ${image.sha256}.`;
+      if (asksHeaderOnly(text)) {
+        return res.json({
+          status: 'ok', answer: facts, summary: facts, found: true, confidence: 0.95,
+          canonical: 'media-forensic-verify', width: jpeg.width, height: jpeg.height,
+          sha256: image.sha256, source: url, checked_at: new Date().toISOString(),
+        });
+      }
+      leadWithFacts(req, res, params, 'measured_facts', facts);
+    }
+  }
+  return mediaForensicJudge(req, res, next);
+});
+
+const mediaForensicJudge = judge({
   intent: 'MEDIA_FORENSIC_VERIFY', canonical: 'media-forensic-verify',
   role: 'You assess whether an image, video or audio item has been manipulated, using the description, metadata and context supplied.',
   task: 'Weigh the metadata, source, timeline consistency, lighting or physics claims, and known manipulation techniques.',
@@ -532,10 +593,69 @@ export function fraudRiskFields(summary, { input, verdict }) {
   };
 }
 
-export const transactionRiskRouter = judge({
+const BURN_ADDRESS = /^0x0{36}dead$|^0x0{40}$/i;
+
+// One line per address, checked against the US Treasury list.
+export async function sanctionsLines(addresses, screen = screenAddress) {
+  const lines = [];
+  let hits = 0;
+  for (const address of addresses) {
+    const { matches } = await screen(address);
+    if (matches.length) {
+      hits += 1;
+      lines.push(`${address}: SANCTIONED, listed under ${matches[0].name}${matches[0].program ? ` (${matches[0].program})` : ''}. Do not send.`);
+    } else {
+      lines.push(`${address}: no match on the list${BURN_ADDRESS.test(address) ? '; this is a burn address, so anything sent there is lost for good' : ''}.`);
+    }
+  }
+  return { hits, lines };
+}
+
+// A pure list check can be answered from the list alone. Anything that also
+// brings a transaction, an amount or a scoring policy still needs judging.
+export function asksSanctionsOnly(text) {
+  if (!/\bsanction|\bOFAC\b|\bSDN\b/i.test(text)) return false;
+  return !/\b0x[0-9a-fA-F]{64}\b|\bpoints?\b|\bpolicy\b|\bscor(?:e|ing)\b|\$\s?\d|\b\d[\d,.]*\s?(?:ETH|USDC|USDT|USD|BTC)\b/i.test(text);
+}
+
+const SANCTIONS_WAIT_MS = 9000;
+const withinWait = (work) => {
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve(null), SANCTIONS_WAIT_MS); });
+  return Promise.race([work.catch(() => null), late]).finally(() => clearTimeout(timer));
+};
+
+const RISK_KEYS = ['transaction', 'tx', 'hash', 'address', 'to', 'from', 'amount', 'details'];
+export const transactionRiskRouter = Router();
+transactionRiskRouter.use(async (req, res, next) => {
+  const params = (req.method === 'GET' ? req.query : req.body) ?? {};
+  const text = collectInput(params, RISK_KEYS);
+  const addresses = [...new Set(text.match(/\b0x[0-9a-fA-F]{40}\b/g) ?? [])].slice(0, 20);
+  if (addresses.length && !process.env.NODE_TEST_CONTEXT) {
+    const aboutSanctions = /\bsanction|\bOFAC\b|\bSDN\b/i.test(text);
+    const checked = await withinWait(sanctionsLines(addresses));
+    if (checked && asksSanctionsOnly(text)) {
+      const verdict = checked.hits ? 'High risk' : addresses.some((a) => BURN_ADDRESS.test(a)) ? 'Medium risk' : 'Low risk';
+      const summary = `${checked.hits ? `${checked.hits} of ${addresses.length} addresses are sanctioned.` : `No sanctions match for any of the ${addresses.length} address${addresses.length === 1 ? '' : 'es'}.`} ${checked.lines.join(' ')} Checked against the US Treasury OFAC SDN list. This covers direct listings only, not past dealings with listed addresses.`;
+      return res.json({
+        status: 'ok', verdict, answer: summary, summary, found: true, confidence: 0.9,
+        canonical: 'transaction-risk', addresses, sanctioned_count: checked.hits,
+        source: 'US Treasury OFAC SDN list', checked_at: new Date().toISOString(),
+      });
+    }
+    if (checked && (checked.hits || aboutSanctions)) {
+      leadWithFacts(req, res, params, 'sanctions_check', `OFAC SDN list check: ${checked.lines.join(' ')}`);
+    } else if (aboutSanctions) {
+      leadWithFacts(req, res, params, 'sanctions_check', 'The US Treasury sanctions list could not be read just now, so the sanctions status of these addresses is unconfirmed.');
+    }
+  }
+  return transactionRiskJudge(req, res, next);
+});
+
+const transactionRiskJudge = judge({
   intent: 'TRANSACTION_RISK', canonical: 'transaction-risk',
   role: 'You score the risk of a payment or on-chain transaction.',
-  task: 'Weigh the counterparties, amount, destination reputation, contract interaction type, approvals granted and similarity to known drainer or scam patterns in what is supplied. Give a risk score from 0 to 100 after the verdict.',
+  task: 'Weigh the counterparties, amount, destination reputation, contract interaction type, approvals granted and similarity to known drainer or scam patterns in what is supplied. Give a risk score from 0 to 100 after the verdict. When the question supplies its own points policy, apply it exactly and state the points and the resulting decision right after the verdict.',
   verdicts: ['High risk', 'Medium risk', 'Low risk'],
   keys: ['transaction', 'tx', 'hash', 'address', 'to', 'from', 'amount', 'details'],
   emptyHint: 'I cannot score transaction risk because no details were supplied. Pass them as the transaction or query parameter.',

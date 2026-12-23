@@ -273,3 +273,22 @@ test('academic-search: an OpenCitations Meta author count question is answered f
   assert.match(j.summary, /^OpenCitations Meta lists 1 semicolon-separated author entry for .*: Singh, O\. V\./);
   assert.equal(j.record.author_count, 1);
 });
+
+test('academic-search: a "significance of" question searches the subject only', async (t) => {
+  const originalFetch = globalThis.fetch;
+  let requestedSearch = null;
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).startsWith('https://api.openalex.org/')) {
+      requestedSearch = new URL(url).searchParams.get('search');
+      return new Response(JSON.stringify({ meta: { count: 1 }, results: [{ title: 'CRISPR-Cas9 in genetics', publication_year: 2020, cited_by_count: 5, authorships: [], primary_location: null, abstract_inverted_index: null }] }), { status: 200 });
+    }
+    return originalFetch(url, opts);
+  };
+  t.after(() => { globalThis.fetch = originalFetch; });
+  const base = startServer(t);
+  const q = 'What is the significance of the CRISPR-Cas9 technology in genetics?';
+  const body = await (await fetch(`${base}/academic-search?query=${encodeURIComponent(q)}`)).json();
+  assert.equal(body.status, 'ok');
+  assert.doesNotMatch(requestedSearch, /significance|what is/i);
+  assert.match(requestedSearch, /CRISPR-Cas9/);
+});

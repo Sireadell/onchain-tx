@@ -236,7 +236,9 @@ export async function verifyFromQuestion(text) {
     lead = `No, it does not check out: ${problemsList.join('; ')}.`;
   } else if (card || routing) {
     verdict = 'valid_format';
-    lead = 'Partly verified: the numbers given are real and well-formed.';
+    lead = card && card.length < 12 && !routing && out.issuing_bank
+      ? `Yes, BIN ${card} is a known BIN.`
+      : 'Partly verified: the numbers given are real and well-formed.';
   } else {
     verdict = 'unverifiable';
     const what = last4 && !token ? `a card ending in ${last4}` : `the token ${token}`;

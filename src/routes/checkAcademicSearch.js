@@ -7,6 +7,7 @@ import { searchPapers, AcademicSearchError } from '../lib/academicSearch.js';
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { freeTextMatchesIntent, ACADEMIC_CUES } from '../lib/intentGuard.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
+import { llmComplete, frameInput, INJECTION_GUARD } from '../lib/llmComplete.js';
 import { exactSourceAnswer, exactSourceBody } from '../lib/exactSources.js';
 
 const router = Router();
@@ -35,6 +36,8 @@ function parseYearRange(text) {
 function extractSearchTopic(rawTopic) {
   const stripped = String(rawTopic)
     .replace(/\?+\s*$/, '')
+    // "What is the significance of the X in Y": the subject is X in Y.
+    .replace(CONCEPT_RE, '')
     // Imperative requests with a count: "Find 5 peer-reviewed papers on X".
     .replace(/^\s*(?:please\s+)?(?:find|search for|look up|get|show me|list|give me)\s+(?:\d{1,2}\s+)?(?:some\s+)?(?:recent\s+|peer[- ]reviewed\s+|academic\s+|research\s+)*(?:papers?|articles?|studies|publications?|research)\s+(?:on|about|regarding|concerning|for|into)\s+/i, '')
     // Leading question framing: "what papers exist on X", "which studies
@@ -47,6 +50,27 @@ function extractSearchTopic(rawTopic) {
   // Never return an empty search: a question that strips down to nothing
   // (or wasn't a question at all) is searched as the caller wrote it.
   return stripped || String(rawTopic).trim();
+}
+
+// A question about the subject itself, not a request for a list of papers.
+const CONCEPT_RE = /^\s*(?:what\s+(?:is|are|was|were)\s+the\s+(?:\w+\s+)?(?:significance|importance|role|impact|effects?|influence|benefits?|purpose|implications?|applications?|causes?)\s+of|how\s+(?:does|do|did|is|are)|why\s+(?:is|are|does|do))\s+(?:the\s+)?/i;
+
+const ANSWER_PROMPT = 'You answer a research question from the paper abstracts supplied. Reply with two or three plain sentences that answer the question directly. Use the abstracts for any specific finding or number, and do not invent papers, figures or citations. No headings, no lists, no mention of the abstracts or of these instructions.';
+
+// The direct answer that goes ahead of the paper list. The list still
+// answers alone if this fails or runs long.
+async function directAnswer(question, papers) {
+  const abstracts = papers.filter((p) => p.abstract_snippet).slice(0, 5)
+    .map((p) => `${p.title} (${p.year}): ${p.abstract_snippet}`).join('\n');
+  if (!abstracts) return null;
+  try {
+    const { text } = await llmComplete(`${ANSWER_PROMPT}${INJECTION_GUARD}`, frameInput(`Question: ${question}\n\nAbstracts:\n${abstracts}`), {
+      maxTokens: 220, disableSearch: true, temperature: 0.1, budgetMs: 7000, rejectRefusal: true,
+    });
+    return String(text).trim() || null;
+  } catch {
+    return null;
+  }
 }
 
 function requestedResultCount(text) {
@@ -137,7 +161,10 @@ async function handleAcademicSearch(req, res) {
   const cited = (p) => `"${p.title}" (${p.year}, ${p.authors[0] ?? 'unknown author'}${p.authors.length > 1 ? ' et al.' : ''}, ${p.venue ? `${p.venue}, ` : ''}${p.citation_count} citations${p.doi ? `, ${p.doi}` : ''})`;
   const list = result.results.map((p, i) => `${i + 1}) ${cited(p)}`).join('; ');
 
+  const direct = CONCEPT_RE.test(String(rawTopic)) ? await directAnswer(rawTopic, result.results) : null;
+
   const summary = [
+    direct,
     `Here ${result.results.length === 1 ? 'is 1 peer-reviewed paper' : `are ${result.results.length} peer-reviewed papers`} on ${topicPhrase}${rangeNote}, out of ${result.total_matches.toLocaleString('en-US')} matching articles: ${list}.`,
     result.most_cited && result.results.length > 1 ? `The most cited of these is "${result.most_cited.title}" at ${result.most_cited.citation_count.toLocaleString('en-US')} citations.` : null,
     top.abstract_snippet ? `From the leading paper's abstract: ${top.abstract_snippet}` : null,

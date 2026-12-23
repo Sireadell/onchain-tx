@@ -231,3 +231,15 @@ test('ROUTE_ETA an ordinary route with no ferry step carries no ferry caveat', a
   assert.doesNotMatch(json.summary, /ferry/i);
   assert.equal(json.confidence, 0.85);
 });
+
+test('ROUTE_ETA reads "a truck leaves X for Y" and names the route source', async (t) => {
+  const base = startServer(t);
+  const asked = [];
+  stubProviders(t, { geocode: (...a) => { asked.push(String(a[0])); return londonOrParis(...a); }, osrm: OSRM_ROUTE });
+  const q = 'For a freight quote. A truck leaves London for Paris. How long is the drive with no traffic? Name the route source.';
+  const json = await (await fetch(`${base}/route-eta?query=${encodeURIComponent(q)}`)).json();
+  assert.equal(json.status, 'ok');
+  assert.equal(json.distance_km, 344);
+  assert.match(json.summary, /London.*to Paris/);
+  assert.match(json.summary, /OSRM/);
+});
