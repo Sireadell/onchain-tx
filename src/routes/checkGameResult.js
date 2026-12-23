@@ -80,10 +80,13 @@ async function handleGameResult(req, res) {
     }
     // Tournaments no free scoreboard covers (cricket, rugby, tennis ...): the
     // encyclopedia page for the named event, labelled as such.
-    if (!uncovered && /\b(19|20)\d{2}\b/.test(askText) && /\b(who|which|won|winner|champion|final)\b/i.test(askText)) {
+    // A named final of an uncovered sport has its own page too; only that page
+    // is accepted there, and medal events stay with the Olympic lookup below.
+    const namedFinal = /\bfinal\b/i.test(askText) && !/olympic|medal/i.test(askText);
+    if ((!uncovered || namedFinal) && /\b(19|20)\d{2}\b/.test(askText) && /\b(who|which|won|winner|champion|final)\b/i.test(askText)) {
       try {
         const wiki = await wikiWinner(askText);
-        if (wiki?.text) {
+        if (wiki?.text && (!uncovered || /\bfinal\b/i.test(wiki.title))) {
           const answer = `${wiki.text} (Source: Wikipedia, "${wiki.title}".)`;
           return res.json({
             status: 'ok', answer, summary: answer, verdict: 'found', found: true,

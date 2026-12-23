@@ -25,6 +25,8 @@ import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
 import { resolveCryptoUpDown } from '../lib/cryptoUpDown.js';
 import { resolveOpenLigaCondition } from '../lib/openLigaDb.js';
+import { resolvePastPriceTarget } from '../lib/pastPriceTarget.js';
+import { lookupGame } from '../lib/gameLookup.js';
 
 const router = Router();
 
@@ -62,6 +64,23 @@ function readMaxResults(params) {
   const raw = firstUsableValue(params?.max_results, params?.max, params?.limit, params?.per_page);
   const n = raw != null ? Number(raw) : NaN;
   return Number.isFinite(n) && n > 0 ? Math.min(Math.floor(n), 20) : 5;
+}
+
+export async function cleanSheet(question, lookup = lookupGame) {
+  const asked = String(question).match(/\bdid\s+(.+?)\s+keep\s+a\s+clean\s+sheet\b/i)?.[1];
+  if (!asked) return null;
+  const game = await lookup(question);
+  if (!game?.finished || game.home_score == null || game.away_score == null) return null;
+  const same = (team) => team && (team.toLowerCase().includes(asked.toLowerCase()) || asked.toLowerCase().includes(team.toLowerCase()));
+  const home = same(game.home_team);
+  if (!home && !same(game.away_team)) return null;
+  const conceded = Number(home ? game.away_score : game.home_score);
+  const team = home ? game.home_team : game.away_team;
+  return {
+    outcome: conceded === 0 ? 'yes' : 'no',
+    source: game.source,
+    summary: `${conceded === 0 ? 'Yes' : 'No'}, ${team} ${conceded === 0 ? 'kept a clean sheet' : `conceded ${conceded}`}. ${game.home_team} ${game.home_score}-${game.away_score} ${game.away_team} on ${game.date} (${game.competition}).`,
+  };
 }
 
 async function handleEventOutcomeResolution(req, res) {
@@ -116,6 +135,29 @@ async function handleEventOutcomeResolution(req, res) {
       close_price: upDown.close ?? null,
       change_percent: upDown.change_percent ?? null,
       provider: upDown.provider,
+      checked_at: new Date().toISOString(),
+    });
+  }
+
+  // A price target whose deadline has passed is settled by daily highs.
+  // Skipped under tests so route tests never call a price source.
+  const past = process.env.NODE_TEST_CONTEXT ? null : await resolvePastPriceTarget(query).catch(() => null);
+  if (past) {
+    return res.json({
+      query, status: 'ok', verdict: past.outcome, outcome: past.outcome, answer: past.summary, summary: past.summary,
+      confidence: past.confidence, provider: past.provider,
+      canonical: ['event-outcome-resolution', query.slice(0, 120), past.provider].join(':'),
+      checked_at: new Date().toISOString(),
+    });
+  }
+
+  // "Did <team> keep a clean sheet" is settled by the match score.
+  const sheet = process.env.NODE_TEST_CONTEXT ? null : await cleanSheet(query).catch(() => null);
+  if (sheet) {
+    return res.json({
+      query, status: 'ok', verdict: sheet.outcome, outcome: sheet.outcome, answer: sheet.summary, summary: sheet.summary,
+      confidence: 0.95, source_note: sheet.source,
+      canonical: ['event-outcome-resolution', query.slice(0, 120), sheet.source].join(':'),
       checked_at: new Date().toISOString(),
     });
   }

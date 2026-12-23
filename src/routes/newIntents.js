@@ -469,8 +469,8 @@ export const mediaAuthenticityRouter = judge({
 export const imageVerificationRouter = judge({
   intent: 'IMAGE_VERIFICATION', canonical: 'image-verification',
   role: 'You verify the claim made about an image.',
-  task: 'From the image link, description and claim supplied, judge whether the claim about when, where and what the image shows is plausible and consistent.',
-  verdicts: ['Verified', 'Plausible', 'Inconclusive', 'Likely false', 'False'],
+  task: 'From the image link, description and claim supplied, judge whether the claim about when, where and what the image shows is plausible and consistent. Forensic findings stated in the question are evidence: take them as given and reach a conclusion. The same content repeated at two places inside one image (identical texture or noise) is copy-move editing, so answer Manipulated; a matching sensor noise pattern does not rule that out, because the copied pixels came from the same camera.',
+  verdicts: ['Verified', 'Plausible', 'Inconclusive', 'Likely false', 'False', 'Manipulated'],
   keys: ['image', 'url', 'claim', 'caption', 'description'],
   emptyHint: 'I cannot verify an image because no link, description or claim was supplied. Pass it as the image or query parameter.',
 });

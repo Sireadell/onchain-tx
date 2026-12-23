@@ -419,8 +419,13 @@ export async function wikiWinner(question) {
   const api = 'https://en.wikipedia.org/w/api.php';
   const headers = { 'User-Agent': 'TxLens/1.0 (telegraph miner)', Accept: 'application/json' };
   const terms = clean(question).replace(/^(who|which (?:team|side|player)|what)\s+(won|is|was|were)\s+(the\s+)?/i, '').replace(/[?!"]/g, '');
-  const search = await getJson(`${api}?action=query&list=search&srsearch=${encodeURIComponent(terms)}&srlimit=3&format=json&origin=*`, { headers });
-  const title = search?.query?.search?.[0]?.title;
+  const search = await getJson(`${api}?action=query&list=search&srsearch=${encodeURIComponent(terms)}&srlimit=8&format=json&origin=*`, { headers });
+  const titles = (search?.query?.search ?? []).map((h) => h.title);
+  // A question about one year must be answered from that year's page: the
+  // search can rank another edition first (2019 for a 2023 final).
+  const year = String(question).match(/\b(?:19|20)\d{2}\b/)?.[0];
+  const sameYear = year ? titles.filter((t) => t.includes(year)) : titles;
+  const title = (/\bfinal\b/i.test(question) && sameYear.find((t) => /\bfinal\b/i.test(t))) || sameYear[0];
   if (!title) return null;
   const page = await getJson(`${api}?action=query&prop=extracts&exintro=1&explaintext=1&titles=${encodeURIComponent(title)}&format=json&origin=*`, { headers });
   const text = Object.values(page?.query?.pages ?? {})[0]?.extract;

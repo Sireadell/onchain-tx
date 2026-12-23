@@ -142,3 +142,11 @@ test('EVENT_OUTCOME: an OpenLigaDB match condition is settled from the match rec
   const home = await resolveOpenLigaCondition("Which outcome follows for the condition 'Preußen Münster wins this match outright at full time': YES or NO? OpenLigaDB match 72653");
   assert.equal(home.outcome, 'no');
 });
+
+test('a clean sheet question is answered from the match score', async () => {
+  const { cleanSheet } = await import('./checkEventOutcomeResolution.js');
+  const game = async () => ({ finished: true, home_team: 'Sevilla', away_team: 'Racing Santander', home_score: 4, away_score: 0, date: '2026-12-19', competition: 'LaLiga', source: 'ESPN' });
+  const out = await cleanSheet('Did Sevilla keep a clean sheet vs Racing Santander (2026-12-19)?', game);
+  assert.equal(out.outcome, 'yes');
+  assert.match(out.summary, /4-0/);
+});
