@@ -50,10 +50,16 @@ export function hashrateFacts(question) {
   return facts.join('; ');
 }
 
+// A speech technology term together with a question or a sum about it.
+const SPEECH_TERM = /\b(?:TTS|STT|ASR|SSML|vocoder|PCM|WAV|WER|CER|RTF|SRT|SubRip|WebVTT|diari[sz]ation|phonemes?|G2P|CMUdict|mel[- ]spectrogram|voice[- ]clon\w+|text[- ]to[- ]speech|speech[- ]to[- ]text|speech recognition|timestamps?|post-processing)\b/i;
+const ASKED = /(?:^|[.:;?!]['"’”)]?\s+|,\s*)(?:how\s+(?:is|are|do|does|should|would|can)|what\s+(?:is|are|does|role|post|value|legal|safety|happens)|which|why|compute|calculate|is (?:it|this) (?:compliant|valid)|define|explain|describe|compare|in\s+\S[^?]{0,60},\s*(?:how|what|which|why))\b/i;
+const SPEECH_QUESTION = { test: (q) => SPEECH_TERM.test(q) && ASKED.test(q) && (q.includes('?') || /^(?:compute|calculate|define|explain|describe|compare)\b/i.test(q)) };
+
 // What each path looks up, as wording that means the caller wants the lookup.
 const PATHS = {
   '/embedding': { patterns: [ASKS_HOW, DESIGN], wantsLookup: /\b(?:generate|create|compute|return|produce|give|get)\b[^.?]{0,40}\b(?:embedding|vector)s?\s+(?:for|of)\b|\b(?:embed|vectori[sz]e)\s+(?:this|the following)\b|(?:text|sentence|phrase|input|string)\s*:/i },
-  '/tts': { patterns: [ASKS_HOW, DESIGN], wantsLookup: /\b(?:say|read|speak|convert|synthesi[sz]e|narrate|pronounce|voice)\b[^.?]{0,40}(?:["“:]|\b(?:this|following)\b)|(?:text|script|phrase)\s*:/i },
+  '/transcribe': { patterns: [SPEECH_QUESTION], wantsLookup: /\b(?:(?:can|could|will) you|please)\s+(?:transcribe|provide|give|write)\b|\bwhat is (?:being )?said\b|\b[0-9a-f]{40,}\b/i },
+  '/tts': { patterns: [ASKS_HOW, DESIGN, SPEECH_QUESTION], wantsLookup: /\b(?:say|read|speak|convert|synthesi[sz]e|narrate|pronounce|voice(?![\w-]))\b[^.?]{0,40}(?:["“:]|\b(?:this|following)\b)|(?:text|script|phrase)\s*:/i },
   '/wallet-balance': { patterns: [ASKS_HOW, DESIGN], wantsLookup: /\b[\w-]+\.eth\b|\bhow\s+(?:much|many)\b/i },
   '/loan-interest-rate-quote': { patterns: [ASKS_HOW, DESIGN, FORMULA], wantsLookup: /\d\s*%|[$€£]\s*\d|\b(?:current|today|latest|right now|average|best)\b/i },
   '/image-captioning': { patterns: [LATER_CLAUSE, WHY], wantsLookup: /\bcaption\s+(?:this|the following)\b/i },

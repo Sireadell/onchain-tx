@@ -8,6 +8,7 @@
 // list, defaults to every RPC-enabled chain, or to the chains the
 // question itself names: "does this wallet exist on Base and Arbitrum").
 
+import { createHash } from 'node:crypto';
 import { Router } from 'express';
 import {
   getBalance,
@@ -37,7 +38,7 @@ const DELEGATION_PREFIX = /^0xef0100/i;
 // Chains people ask about that this miner has no RPC for. Named in the
 // answer so "is it active on Solana" gets an honest "cannot check Solana"
 // instead of a silent answer about five other chains.
-const UNSUPPORTED_CHAIN_RE = /\b(solana|bitcoin|btc|tron|cosmos|near|aptos|sui|ton|cardano|dogecoin|litecoin|xrp|ripple|starknet|zksync|linea|scroll|blast|mantle|gnosis|fantom|bnb|bsc|binance smart chain|celo|moonbeam|cronos|sei|monad|berachain|sonic|unichain|world chain|optimism|op mainnet)\b/gi;
+const UNSUPPORTED_CHAIN_RE = /\b(solana|bitcoin|btc|tron|cosmos|near|aptos|sui|ton|cardano|dogecoin|litecoin|xrp|ripple|starknet|zksync|linea|scroll|blast|mantle|gnosis|fantom|bnb|bsc|binance smart chain|celo|moonbeam|cronos|sei|monad|berachain|sonic|unichain|world chain)\b/gi;
 
 const MAX_CHAIN_PARAM_CHARS = 300;
 
@@ -68,7 +69,8 @@ function parseChainList(raw) {
 function chainsNamedIn(text) {
   if (typeof text !== 'string') return { chains: null, unsupported: [] };
   const chains = [];
-  const lower = text.toLowerCase();
+  // "OP Mainnet" is Optimism, and the word "mainnet" there is not Ethereum.
+  const lower = text.toLowerCase().replace(/\b(?:op|optimism) mainnet\b/g, 'optimism').replace(/\b(base|arbitrum|polygon) mainnet\b/g, '$1');
   for (const name of Object.keys(CHAINS)) {
     const chain = resolveChainLoose(name);
     if (!chain) continue;
@@ -102,6 +104,9 @@ async function checkOneChain(chain, address) {
       is_contract: hasCode && !delegated,
       eip7702_delegated: delegated,
       active: balance_wei !== '0' || hasCode,
+      code_bytes: hasCode ? (code.length - 2) / 2 : 0,
+      code_sha256: hasCode ? createHash('sha256').update(Buffer.from(code.slice(2), 'hex')).digest('hex') : null,
+      code: hasCode ? code.toLowerCase() : '',
       error: null,
     };
   } catch (err) {
@@ -133,6 +138,47 @@ function trimBalance(value) {
   if (!frac) return whole;
   const kept = frac.replace(/0+$/, '').slice(0, whole === '0' ? 6 : 4).replace(/0+$/, '');
   return kept ? `${whole}.${kept}` : whole;
+}
+
+const BYTECODE_ASK = /\bbytecode\b|\bdeployed identically\b|\bsame (?:deployed )?(?:contract )?code\b|\bdeterministic deployment\b|\bidentical(?:ly)? (?:deploy|code)/i;
+
+function differingBytes(a, b) {
+  let n = 0;
+  for (let i = 2; i < a.length; i += 2) if (a.slice(i, i + 2) !== b.slice(i, i + 2)) n += 1;
+  return n;
+}
+
+// Compares the code itself across the chains. consistent is null when a chain
+// could not be read and nothing read so far already disproves the claim.
+export function compareBytecode(address, results, unsupported = []) {
+  const label = (r) => CHAINS[r.chain].label;
+  const read = results.filter((r) => r.reachable);
+  const missing = read.filter((r) => !r.code);
+  const coded = read.filter((r) => r.code);
+  const distinct = new Set(coded.map((r) => r.code)).size;
+  const unread = results.filter((r) => !r.reachable);
+  let consistent = null;
+  if (distinct > 1 || (missing.length && coded.length) || (missing.length && !unread.length)) consistent = false;
+  else if (!unread.length && !unsupported.length && results.length > 1) consistent = true;
+  const sizes = coded.map((r) => `${label(r)} ${r.code_bytes} bytes (sha256 ${r.code_sha256.slice(0, 12)})`).join(', ');
+  const parts = [`Consistent: ${consistent === null ? 'not established' : consistent}.`];
+  if (!coded.length) parts.push(`There is no contract code at ${address} on ${missing.map(label).join(', ') || 'any chain read'}.`);
+  else if (consistent === true) parts.push(`The contract at ${address} carries identical deployed bytecode on ${coded.map(label).join(' and ')}: ${sizes}.`);
+  else {
+    parts.push(`Contract code at ${address}: ${sizes}.`);
+    if (missing.length) parts.push(`There is no code on ${missing.map(label).join(', ')}.`);
+    if (distinct > 1) {
+      const [first] = coded;
+      const other = coded.find((r) => r.code !== first.code);
+      parts.push(first.code_bytes === other.code_bytes
+        ? `The bytecode is not identical: ${label(first)} and ${label(other)} have the same length but differ in ${differingBytes(first.code, other.code)} byte(s). That pattern is typical of values fixed at deployment, such as a chain id, though the bytes alone do not prove it.`
+        : 'The bytecode is not identical: the lengths differ.');
+    } else if (coded.length > 1) parts.push(`The bytecode matches on ${coded.map(label).join(' and ')}.`);
+  }
+  if (unsupported.length) parts.push(`${unsupported.map(chainLabel).join(', ')} ${unsupported.length === 1 ? 'was' : 'were'} not read, because this miner does not cover ${unsupported.length === 1 ? 'it' : 'them'}.`);
+  if (unread.length) parts.push(`${unread.map(label).join(', ')} could not be read right now.`);
+  else if (results.length < 2 && !unsupported.length) parts.push('Only one chain was named, so there is nothing to compare it with.');
+  return { consistent, summary: parts.join(' ') };
 }
 
 async function handleCrossChainStateVerify(req, res) {
@@ -227,6 +273,30 @@ async function handleCrossChainStateVerify(req, res) {
       summary: `${address} could not be checked on any of ${chainList.map((c) => c.label).join(', ')}: every chain read failed. Retry shortly.`,
       confidence: 0,
       error: unreachable.map((r) => `${r.chain}: ${r.error}`).join('; '),
+    });
+  }
+
+  // "near" is also an ordinary word; only NEAR in capitals names the chain.
+  const asText = [question, addressText].filter(Boolean).join(' ');
+  const uncovered = unsupported.filter((name) => name !== 'near' || /\bNEAR\b/.test(asText));
+  // One chain and no word of comparison is a plain "is there code" question.
+  const compares = BYTECODE_ASK.test(asText) && (chainList.length + uncovered.length >= 2 || /\b(?:same|identical(?:ly)?|consistent|match(?:es)?)\b/i.test(asText));
+  const comparison = compares ? compareBytecode(address, results, uncovered) : null;
+  for (const r of results) delete r.code;
+  if (comparison) {
+    return res.json({
+      address,
+      status: 'ok',
+      consistent: comparison.consistent,
+      chains: chainList.map((c) => c.key),
+      summary: comparison.summary,
+      answer: comparison.summary,
+      confidence: comparison.consistent === null ? 0.5 : 0.97,
+      canonical: ['cross-chain-state-verify', 'bytecode', address, String(comparison.consistent)].join(':'),
+      chains_checked: chainList.map((c) => c.key),
+      results,
+      source: 'eth_getCode on each chain',
+      as_of: new Date().toISOString(),
     });
   }
 

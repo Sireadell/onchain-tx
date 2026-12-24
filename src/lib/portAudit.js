@@ -31,7 +31,7 @@ export const RISKY_PORTS = new Map([
   [21, 'FTP'], [23, 'Telnet'], [69, 'TFTP'], [110, 'POP3'], [135, 'MS-RPC'], [137, 'NetBIOS'], [139, 'NetBIOS'], [445, 'SMB'],
   [512, 'rexec'], [513, 'rlogin'], [514, 'rsh'], [1433, 'MS SQL'], [1521, 'Oracle DB'], [2049, 'NFS'], [2375, 'Docker API'],
   [3306, 'MySQL'], [3389, 'RDP'], [5432, 'PostgreSQL'], [5900, 'VNC'], [5984, 'CouchDB'], [6379, 'Redis'], [9200, 'Elasticsearch'],
-  [11211, 'Memcached'], [27017, 'MongoDB'],
+  [2379, 'etcd'], [8009, 'AJP'], [10250, 'Kubelet API'], [11211, 'Memcached'], [27017, 'MongoDB'],
 ]);
 
 const SERVICES = new Map([

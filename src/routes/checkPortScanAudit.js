@@ -9,6 +9,7 @@ import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import {
   targetFromText, resolveTarget, fetchInternetDb, assess, PortAuditError, reservedRange, askedPort, serviceName,
 } from '../lib/portAudit.js';
+import { parseSuppliedScan, auditSuppliedScan } from '../lib/suppliedScan.js';
 
 const router = Router();
 const now = () => new Date().toISOString();
@@ -29,6 +30,9 @@ function reply(res, data, head, text) {
 async function handler(req, res) {
   const params = (req.method === 'GET' ? req.query : req.body) ?? {};
   const raw = firstUsableValue(params.host, params.target, params.ip, params.domain, params.url, params.query, params.q, params.question, params.input);
+  // Scan results pasted into the question are the thing to audit.
+  const supplied = parseSuppliedScan(raw);
+  if (supplied) return res.json(await auditSuppliedScan(raw, supplied));
   const target = raw ? targetFromText(raw) : null;
   if (!target) {
     return respondUnusableInput(res, `No host to audit was found${raw ? ` in ${quoteParam(raw)}` : ''}. Pass a public IPv4 address, domain or URL as the host or query parameter, for example "Which ports are open on scanme.nmap.org?".`);

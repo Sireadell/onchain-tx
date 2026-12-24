@@ -7,6 +7,7 @@
 import { Router } from 'express';
 import { firstUsableValue, freeTextParam } from '../lib/entityExtract.js';
 import { getJson, upstreamDown, paramsOf } from '../lib/liveJson.js';
+import { answerFromQuestion } from '../lib/suppliedUsage.js';
 
 const router = Router();
 const PROM = 'https://demo.promlabs.com/api/v1/query';
@@ -35,6 +36,10 @@ async function scalar(query) {
 
 async function handle(req, res) {
   const params = paramsOf(req);
+  // Figures in the question, or a machine of the caller's own, are never
+  // answered with the demo server's numbers.
+  const own = await answerFromQuestion(firstUsableValue(freeTextParam(params)));
+  if (own) return res.json(own);
   const want = wantedMetrics(firstUsableValue(params.metric, params.resource), freeTextParam(params));
   const out = {};
   try {

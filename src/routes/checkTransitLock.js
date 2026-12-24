@@ -81,7 +81,8 @@ async function handler(req, res) {
     });
   }
   // A supplied situation to reason about, rather than a bare reference to look up.
-  if (/\b(?:supplied|visa|risk|separate|transfer|layover|min(?:utes)? total|passenger \d)\b/i.test(text) && text.length > 120) {
+  const timedHold = /\b(?:expir|hold|lock)/i.test(text) && (text.match(/\d{1,2}:\d{2}/g)?.length ?? 0) >= 2;
+  if ((timedHold || /\b(?:supplied|visa|risk|separate|transfer|layover|min(?:utes)? total|passenger \d)\b/i.test(text)) && text.length > 120) {
     const out = await modelAnswer(SITUATION_PROMPT, text, { maxTokens: 350, budgetMs: 15_000 });
     if (out) return res.json({ status: 'ok', verdict: 'assessed', summary: out.text, answer: out.text, confidence: 0.65, locked: null, source: 'the details supplied in the question', checked_at: now() });
   }
