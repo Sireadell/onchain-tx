@@ -125,7 +125,7 @@ function normalisePath(path) {
 // A refusal that quotes the caller's own value back is naming unusable
 // input rather than declining a question, and that reply is more use than a
 // guess. quoteParam (unusableInput.js) is what puts the value in quotes.
-function namesUnusableInput(summary) {
+export function namesUnusableInput(summary) {
   if (typeof summary !== 'string') return false;
   // A short quoted value is the caller's broken input. A long one, or one cut
   // off with "...", is the question itself being quoted back.
@@ -247,6 +247,8 @@ export function createRefusalFallbackMiddleware(options = {}) {
       const useModel = modelFirst && Boolean(complete) && hasModel();
       const useSearch = hasProvider();
       if (!useModel && !useSearch) return sendJson(body);
+      // A rescue decided on here, made or not, is final: the gave-up reader stays out.
+      if (res.locals) res.locals.fallbackDecided = true;
       if (body.status === UNUSABLE_INPUT_STATUS && namesUnusableInput(body.summary)) return sendJson(body);
 
       const now = Date.now();

@@ -264,6 +264,8 @@ export function createMisrouteHandoffMiddleware(limiters) {
   if (target === 'tx') return withRpcBudget(() => handleCheckTx(routedReq, res));
   // Sentinel is an outbound HTTP call, not a chain RPC call, so it spends no
   // RPC budget and is not wrapped in it.
+  // A fraud verdict handed on from another path is still a fraud verdict.
+  if (res.locals) res.locals.handedOff = target;
   if (target === 'fraud') return handleFraudAssessment(routedReq, res);
   return handleIpGeolocation(routedReq, res);
   };

@@ -102,6 +102,7 @@ import { misrouteWatchMiddleware, extractRequestText } from './lib/misrouteWatch
 import { createMisrouteHandoffMiddleware } from './lib/misrouteHandoff.js';
 import { createRefusalFallbackMiddleware } from './lib/refusalFallback.js';
 import { createConceptQuestionMiddleware } from './lib/conceptQuestion.js';
+import { createGaveUpReaderMiddleware } from './lib/gaveUpReader.js';
 import { createGivenEvidenceMiddleware } from './lib/givenEvidence.js';
 import { spendCallerMiddleware } from './lib/spendGuard.js';
 
@@ -196,6 +197,7 @@ const misrouteHandoffMiddleware = createMisrouteHandoffMiddleware({
 const refusalFallbackMiddleware = createRefusalFallbackMiddleware();
 const conceptQuestionMiddleware = createConceptQuestionMiddleware();
 const givenEvidenceMiddleware = createGivenEvidenceMiddleware();
+const gaveUpReaderMiddleware = createGaveUpReaderMiddleware();
 
 // Logs every request as it arrives and again when it finishes, to stdout
 // (Render captures this in its dashboard logs, no extra infra needed). Added
@@ -398,6 +400,8 @@ export function buildApp() {
   // Mounted after the watcher so the watcher records what the caller was
   // actually sent, and after answerFieldMiddleware so a rescued answer
   // passes back out through the same chain a route's own answer does.
+  // Mounted before the fallback so it sees the reply the fallback settled on.
+  app.use(gaveUpReaderMiddleware);
   app.use(refusalFallbackMiddleware);
   // General questions sent to a lookup are answered here, before the route.
   app.use(conceptQuestionMiddleware);
