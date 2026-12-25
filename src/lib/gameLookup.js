@@ -9,6 +9,7 @@
 import { firstDate } from './dates.js';
 import { ESPN_LEAGUES, ESPN_BASE, leagueTeams, getJson, normName, scoresFor } from './espnScores.js';
 import { openLigaMatchId, resolveOpenLigaCondition } from './openLigaDb.js';
+import { BoundedCache } from './boundedCache.js';
 
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const pad = (n) => String(n).padStart(2, '0');
@@ -91,11 +92,11 @@ export function detectFinal(text) {
 
 // ---- ESPN scoreboards by date ----------------------------------------------
 
-const boardCache = new Map();
+const boardCache = new BoundedCache('gameBoards');
 async function boardOn(sport, league, iso) {
   const key = `${sport}/${league}/${iso}`;
   const hit = boardCache.get(key);
-  if (hit && Date.now() < hit.exp) return hit.events;
+  if (hit !== undefined) return hit;
   let events = [];
   try {
     const body = await getJson(`${ESPN_BASE}/${sport}/${league}/scoreboard?dates=${compact(iso)}&limit=300`);
@@ -103,10 +104,9 @@ async function boardOn(sport, league, iso) {
   } catch {
     return [];
   }
-  if (boardCache.size > 600) boardCache.delete(boardCache.keys().next().value);
   // A finished past day never changes; today's board moves.
   const old = iso < new Date(Date.now() - 2 * 86400_000).toISOString().slice(0, 10);
-  boardCache.set(key, { events, exp: Date.now() + (old ? 6 * 3600_000 : 60_000) });
+  boardCache.set(key, events, old ? 6 * 3600_000 : 60_000);
   return events;
 }
 export function __clearGameCacheForTesting() { boardCache.clear(); }

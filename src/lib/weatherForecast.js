@@ -9,6 +9,7 @@ import {
   offsetSecondsForTimezone, toOpenMeteoDaily, toOpenMeteoHourly, wmoFromSymbol,
 } from './metnoFallback.js';
 import { fetchOwmDaily, fetchOwmHourly, isOwmConfigured } from './owmFallback.js';
+import { BoundedCache } from './boundedCache.js';
 
 const OWM_NAME = 'OpenWeatherMap';
 const OWM_SOURCE = 'https://openweathermap.org';
@@ -75,36 +76,11 @@ export function describeWeatherCode(code) {
 // this miner's runtime, so a plain Map is enough; no shared store needed.
 // Capped so an unusual traffic spike can't grow this unbounded — oldest
 // entry evicted first, via Map's insertion order.
-class TtlCache {
-  constructor(maxEntries = 500) {
-    this.maxEntries = maxEntries;
-    this.store = new Map();
-  }
-
-  get(key) {
-    const entry = this.store.get(key);
-    if (!entry) return undefined;
-    if (Date.now() > entry.expiresAt) {
-      this.store.delete(key);
-      return undefined;
-    }
-    return entry.value;
-  }
-
-  set(key, value, ttlMs) {
-    if (this.store.size >= this.maxEntries && !this.store.has(key)) {
-      const oldestKey = this.store.keys().next().value;
-      this.store.delete(oldestKey);
-    }
-    this.store.set(key, { value, expiresAt: Date.now() + ttlMs });
-  }
-}
-
 // Coordinates for a place name never change, so this can be cached far
 // longer than the forecast itself — long enough that, in practice, a
 // second question about the same place almost never re-geocodes.
 const GEOCODE_CACHE_TTL_MS = Number(process.env.WEATHER_GEOCODE_CACHE_TTL_MS) || 6 * 60 * 60 * 1000;
-const geocodeCache = new TtlCache();
+const geocodeCache = new BoundedCache('geocode');
 
 // Matches the window confirmed live against a competing miner on these
 // intents: repeated questions about the same place inside this window get
@@ -112,15 +88,15 @@ const geocodeCache = new TtlCache();
 // actually relieves the shared-IP rate limit rather than just relabeling
 // it when it happens.
 const FORECAST_CACHE_TTL_MS = Number(process.env.WEATHER_FORECAST_CACHE_TTL_MS) || 90_000;
-const forecastCache = new TtlCache();
-const stormCache = new TtlCache();
+const forecastCache = new BoundedCache('forecast');
+const stormCache = new BoundedCache('storm');
 
 // Current conditions move faster than a daily forecast, so this is cached
 // far more briefly than FORECAST_CACHE_TTL_MS, long enough to absorb a
 // burst of repeat questions about the same place, short enough that
 // "current" stays honest.
 const CURRENT_CACHE_TTL_MS = Number(process.env.WEATHER_CURRENT_CACHE_TTL_MS) || 5 * 60_000;
-const currentCache = new TtlCache();
+const currentCache = new BoundedCache('currentWeather');
 
 // Test-only: forces a real network attempt on the next call for a place
 // this process has already cached, regardless of test execution order.
@@ -128,11 +104,11 @@ const currentCache = new TtlCache();
 // silently served a real cached success from an earlier test instead of
 // ever reaching the network.
 export function __clearWeatherCachesForTesting() {
-  geocodeCache.store.clear();
-  forecastCache.store.clear();
-  stormCache.store.clear();
-  currentCache.store.clear();
-  historicalCache.store.clear();
+  geocodeCache.clear();
+  forecastCache.clear();
+  stormCache.clear();
+  currentCache.clear();
+  historicalCache.clear();
 }
 
 // Rounded to ~1km — enough to treat "London" and a "lat,lon" a few streets
@@ -524,7 +500,7 @@ export async function fetchForecast(input, days = 3, startDay = 0, { keepToday =
 // Historical conditions never change once published, so this is cached far
 // longer than a live forecast.
 const HISTORICAL_CACHE_TTL_MS = Number(process.env.WEATHER_HISTORICAL_CACHE_TTL_MS) || 24 * 60 * 60 * 1000;
-const historicalCache = new TtlCache();
+const historicalCache = new BoundedCache('historicalWeather');
 
 // WEATHER_FORECAST_VERIFY: what actually happened at a place on a specific
 // past date, via Open-Meteo's historical archive endpoint. Distinct from

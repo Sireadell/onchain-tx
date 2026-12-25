@@ -9,16 +9,17 @@
 // Returns null when the question is not an npm upgrade question or the notes
 // cannot be found, so the caller falls back to its normal answer path.
 
+import { BoundedCache } from './boundedCache.js';
+
 const TIMEOUT_MS = 7_000;
 const HEADERS = { 'User-Agent': 'TxLens/1.0 (telegraph miner)', Accept: 'application/vnd.github+json' };
-const cache = new Map();
+const cache = new BoundedCache('npmNotes');
 
 async function fetchText(url, fetchImpl, accept) {
   const key = `${accept ?? ''} ${url}`;
   if (cache.has(key)) return cache.get(key);
   const res = await fetchImpl(url, { headers: { ...HEADERS, ...(accept ? { Accept: accept } : {}) }, signal: AbortSignal.timeout(TIMEOUT_MS) });
   const out = res.ok ? await res.text() : null;
-  if (cache.size > 200) cache.clear();
   // Large bodies (a big repository's file tree) are not kept, so the cache
   // stays small.
   if ((res.ok && out.length <= 256_000) || res.status === 404) cache.set(key, out);

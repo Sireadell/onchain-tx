@@ -4,6 +4,8 @@
 // by routes/checkSportsScore.js. TheSportsDB's old free key was switched
 // off, so this is the main feed for named-team questions now.
 
+import { BoundedCache } from './boundedCache.js';
+
 export const ESPN_BASE = 'https://site.api.espn.com/apis/site/v2/sports';
 const TIMEOUT_MS = Number(process.env.ESPN_TIMEOUT_MS) || 7_000;
 const TEAMS_TTL_MS = 12 * 60 * 60_000;
@@ -31,16 +33,12 @@ export const ESPN_LEAGUES = [
   ['basketball', 'wnba', 'WNBA'],
 ];
 
-const cache = new Map();
+const cache = new BoundedCache('espn');
 function cached(key) {
-  const hit = cache.get(key);
-  if (!hit) return undefined;
-  if (Date.now() > hit.exp) { cache.delete(key); return undefined; }
-  return hit.value;
+  return cache.get(key);
 }
 function store(key, value, ttl) {
-  if (cache.size > 400) cache.delete(cache.keys().next().value);
-  cache.set(key, { value, exp: Date.now() + ttl });
+  cache.set(key, value, ttl);
 }
 export function __clearEspnCacheForTesting() { cache.clear(); }
 

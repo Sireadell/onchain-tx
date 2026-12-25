@@ -10,6 +10,7 @@ import {
   extractGhsaIds, fetchOsvVuln, queryOsvPackage, compareVersions, isVersionAffected,
   fixedVersions, osvSeverity, osvCves,
 } from './osvLookup.js';
+import { BoundedCache } from './boundedCache.js';
 
 const TIMEOUT_MS = 8000;
 
@@ -181,7 +182,7 @@ async function advisoryCheck(text, ids) {
 }
 
 // ---- FriendsOfPHP/security-advisories at a fixed commit ----
-const treeCache = new Map();
+const treeCache = new BoundedCache('securityTree');
 async function fopTree(commit) {
   if (treeCache.has(commit)) return treeCache.get(commit);
   const headers = { accept: 'application/vnd.github+json' };

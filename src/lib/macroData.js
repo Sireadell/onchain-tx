@@ -4,6 +4,8 @@
 // Bank's REST API for GDP growth, inflation, and unemployment answers
 // cleanly for both ISO codes and full country names once resolved.
 
+import { BoundedCache } from './boundedCache.js';
+
 const WORLD_BANK_URL = 'https://api.worldbank.org/v2/country';
 const REQUEST_TIMEOUT_MS = Number(process.env.MACRO_TIMEOUT_MS) || 5_000;
 const IMF_URL = 'https://www.imf.org/external/datamapper/api/v1';
@@ -26,34 +28,10 @@ export class MacroLookupError extends Error {
   }
 }
 
-class TtlCache {
-  constructor(maxEntries = MAX_CACHE_ENTRIES) {
-    this.maxEntries = maxEntries;
-    this.store = new Map();
-  }
-
-  get(key) {
-    const entry = this.store.get(key);
-    if (!entry) return undefined;
-    if (Date.now() > entry.expiresAt) {
-      this.store.delete(key);
-      return undefined;
-    }
-    return entry.value;
-  }
-
-  set(key, value, ttlMs) {
-    if (this.store.size >= this.maxEntries && !this.store.has(key)) {
-      this.store.delete(this.store.keys().next().value);
-    }
-    this.store.set(key, { value, expiresAt: Date.now() + ttlMs });
-  }
-}
-
-const dataCache = new TtlCache();
+const dataCache = new BoundedCache('macro');
 
 export function __clearMacroCacheForTesting() {
-  dataCache.store.clear();
+  dataCache.clear();
   lastGood?.clear?.();
 }
 
@@ -283,7 +261,7 @@ async function fetchImf(countryCode, indicatorCode) {
 // Last good answer per pair, kept past the cache lifetime. Annual series
 // change once a year, so a figure read a day ago is still the published one
 // when both live sources are down.
-const lastGood = new Map();
+const lastGood = new BoundedCache('macroLastGood');
 
 // Fetches the most recent non-null value for `countryCode`/`indicatorCode`.
 // World Bank first; the IMF answers when the World Bank is slow or down, and
@@ -328,7 +306,6 @@ export async function fetchMacroIndicator(countryCode, indicatorCode) {
     }
   }
   dataCache.set(cacheKey, result, CACHE_TTL_MS);
-  if (lastGood.size >= MAX_CACHE_ENTRIES && !lastGood.has(cacheKey)) lastGood.delete(lastGood.keys().next().value);
   lastGood.set(cacheKey, result);
   return result;
 }

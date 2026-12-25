@@ -9,6 +9,8 @@
 // Personal, auto and credit card loan rates have no keyless public source, so
 // a question about them gets an honest "not covered" instead of a guess.
 
+import { BoundedCache } from './boundedCache.js';
+
 const PMMS_URL = process.env.PMMS_URL || 'https://www.freddiemac.com/pmms/docs/PMMS_history.csv';
 const NYFED_URL = process.env.NYFED_URL || 'https://markets.newyorkfed.org/api/rates/unsecured/effr/last/1.json';
 const REQUEST_TIMEOUT_MS = Number(process.env.LOAN_RATES_TIMEOUT_MS) || 8_000;
@@ -33,16 +35,16 @@ export class LoanRatesLookupError extends Error {
   }
 }
 
-const cache = new Map();
+const cache = new BoundedCache('loanRates', { ttlMs: CACHE_TTL_MS });
 export function __clearLoanRatesCacheForTesting() {
   cache.clear();
 }
 
 async function cached(key, load) {
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
+  if (hit !== undefined) return hit;
   const value = await load();
-  cache.set(key, { at: Date.now(), value });
+  cache.set(key, value);
   return value;
 }
 

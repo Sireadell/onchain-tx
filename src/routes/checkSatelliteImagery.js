@@ -16,6 +16,7 @@ import { landCover, ndvi, ndviMeaning, MODIS_SOURCE } from '../lib/modisLand.js'
 import { sceneReport, S2_SOURCE } from '../lib/sentinel2.js';
 import { ndviOn, ndviCompare, ndviStep } from '../lib/modisPast.js';
 import { modelAnswer } from '../lib/bestEffort.js';
+import { BoundedCache } from '../lib/boundedCache.js';
 
 const router = Router();
 
@@ -120,13 +121,12 @@ export function yearsOf(text) {
   return { since: Math.min(...years), until: null };
 }
 
-const modisCache = new Map();
+const modisCache = new BoundedCache('modis', { ttlMs: 30 * 60_000 });
 async function cachedModis(key, fn) {
   const hit = modisCache.get(key);
-  if (hit && Date.now() - hit.at < 30 * 60_000) return hit.value;
+  if (hit !== undefined) return hit;
   const value = await fn();
-  if (modisCache.size > 200) modisCache.delete(modisCache.keys().next().value);
-  if (value) modisCache.set(key, { at: Date.now(), value });
+  if (value) modisCache.set(key, value);
   return value;
 }
 

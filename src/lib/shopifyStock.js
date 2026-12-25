@@ -4,6 +4,8 @@
 // asked size or variant can be bought right now. Shopify stores publish
 // "available" per variant but usually not a unit count, and the reply says so.
 
+import { BoundedCache } from './boundedCache.js';
+
 const KNOWN = [
   { match: /\ballbirds\b/i, host: 'allbirds.com', name: 'Allbirds' },
   { match: /\beverlast\b/i, host: 'everlast.com', name: 'Everlast' },
@@ -17,8 +19,8 @@ const KNOWN = [
 
 const COLOURS = ['black', 'white', 'grey', 'gray', 'natural', 'navy', 'blue', 'red', 'green', 'pink', 'beige', 'brown', 'charcoal', 'cream', 'tan', 'olive', 'purple', 'yellow', 'orange'];
 
-const cache = new Map();
 const TTL_MS = 5 * 60 * 1000;
+const cache = new BoundedCache('shopify', { ttlMs: TTL_MS });
 
 async function fetchOnce(url, ms) {
   const res = await fetch(url, { signal: AbortSignal.timeout(ms), headers: { 'User-Agent': 'txlens-miner/1.0', Accept: 'application/json' } });
@@ -30,15 +32,14 @@ async function fetchOnce(url, ms) {
 // host (limited separately) as the second try.
 async function getJson(url, ms = 7000) {
   const hit = cache.get(url);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
+  if (hit !== undefined) return hit;
   let value;
   try { value = await fetchOnce(url, ms); } catch (err) {
     if (!/HTTP (429|5)/.test(err.message)) throw err;
     await new Promise((r) => setTimeout(r, 1200));
     value = await fetchOnce(url.replace(/^https:\/\/(?!www\.)/, 'https://www.'), ms).catch(() => fetchOnce(url, ms));
   }
-  if (cache.size > 200) cache.delete(cache.keys().next().value);
-  cache.set(url, { at: Date.now(), value });
+  cache.set(url, value);
   return value;
 }
 

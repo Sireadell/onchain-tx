@@ -4,9 +4,11 @@
 // position: it says which ship is meant so a live AIS feed can be read by
 // MMSI, and so an answer can name the ship instead of refusing.
 
+import { BoundedCache } from './boundedCache.js';
+
 const API = 'https://www.wikidata.org/w/api.php';
 const UA = { 'User-Agent': 'txlens-vessel-check/1.0 (ship identity lookup)', Accept: 'application/json' };
-const cache = new Map();
+const cache = new BoundedCache('ship', { ttlMs: 12 * 3600e3 });
 
 async function wd(params, timeoutMs = 8000) {
   const res = await fetch(`${API}?${new URLSearchParams({ format: 'json', ...params })}`, { headers: UA, signal: AbortSignal.timeout(timeoutMs) });
@@ -71,7 +73,7 @@ async function describe(id) {
 export async function lookupShip({ name = null, imo = null } = {}) {
   const key = `${name ?? ''}|${imo ?? ''}`.toLowerCase();
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < 12 * 3600e3) return hit.value;
+  if (hit !== undefined) return hit;
   let id = null;
   if (imo) {
     const s = await wd({ action: 'query', list: 'search', srsearch: `haswbstatement:P458=${imo}`, srlimit: '1' });
@@ -88,8 +90,7 @@ export async function lookupShip({ name = null, imo = null } = {}) {
   }
   const value = id ? await describe(id) : null;
   if (value && !value.name) value.name = name ?? (imo ? `IMO ${imo}` : null);
-  if (cache.size > 300) cache.delete(cache.keys().next().value);
-  cache.set(key, { at: Date.now(), value });
+  cache.set(key, value);
   return value;
 }
 

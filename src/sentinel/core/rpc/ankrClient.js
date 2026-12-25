@@ -26,6 +26,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { config } from '../../config.js';
+import { BoundedCache } from '../../../lib/boundedCache.js';
 
 export class ApiKeyMissingError extends Error {
   constructor(message) {
@@ -228,8 +229,7 @@ function isRetryableFailure(statusCode, errName) {
 // --- Run-scoped response cache ------------------------------------------
 
 const CACHE_TTL_MS = config.rpcCacheTtlMs;
-const MAX_CACHE_ENTRIES = 2_000;
-const cache = new Map();
+const cache = new BoundedCache('sentinelRpc', { ttlMs: CACHE_TTL_MS });
 
 function stableSerialize(value) {
   if (Array.isArray(value)) return `[${value.map(stableSerialize).join(',')}]`;
@@ -246,15 +246,12 @@ function cacheKey(method, paramsKey, params) {
 async function cachedFetch(method, paramsKey, params, fetcher, trace) {
   const key = cacheKey(method, paramsKey, params);
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.storedAt < CACHE_TTL_MS) {
+  if (hit !== undefined) {
     trace?.({ type: 'cache_hit' });
-    return hit.value;
+    return hit;
   }
   const value = await fetcher();
-  cache.set(key, { value, storedAt: Date.now() });
-  if (cache.size > MAX_CACHE_ENTRIES) {
-    cache.delete(cache.keys().next().value); // evict oldest
-  }
+  cache.set(key, value);
   return value;
 }
 

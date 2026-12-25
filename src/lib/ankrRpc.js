@@ -11,6 +11,7 @@
 // (method, params) calls instead of paginated address lookups.
 
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { BoundedCache } from './boundedCache.js';
 
 const ANKR_CALL_TIMEOUT_MS = Number(process.env.ANKR_CALL_TIMEOUT_MS) || 4_000;
 
@@ -116,8 +117,7 @@ function waitForRateLimitSlot() {
 // short window (e.g. status + confidence both reading the receipt) hit
 // this instead of Ankr twice.
 const CACHE_TTL_MS = Number(process.env.RPC_CACHE_TTL_MS) || 30_000;
-const MAX_CACHE_ENTRIES = 500;
-const cache = new Map();
+const cache = new BoundedCache('ankrRpc', { ttlMs: CACHE_TTL_MS });
 
 function cacheKey(chainSegment, method, params) {
   return `${chainSegment}:${method}:${JSON.stringify(params)}`;
@@ -126,14 +126,11 @@ function cacheKey(chainSegment, method, params) {
 async function cachedFetch(chainSegment, method, params, fetcher) {
   const key = cacheKey(chainSegment, method, params);
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.storedAt < CACHE_TTL_MS) {
-    return hit.value;
+  if (hit !== undefined) {
+    return hit;
   }
   const value = await fetcher();
-  cache.set(key, { value, storedAt: Date.now() });
-  if (cache.size > MAX_CACHE_ENTRIES) {
-    cache.delete(cache.keys().next().value); // evict oldest (Map preserves insertion order)
-  }
+  cache.set(key, value);
   return value;
 }
 
@@ -283,11 +280,11 @@ const GAS_PRICE_CACHE_TTL_MS = Number(process.env.GAS_PRICE_CACHE_TTL_MS) || 5_0
 export async function getGasPrice(chainSegment) {
   const key = cacheKey(chainSegment, 'eth_gasPrice', []);
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.storedAt < GAS_PRICE_CACHE_TTL_MS) {
-    return hit.value;
+  if (hit !== undefined) {
+    return hit;
   }
   const value = await fetchAnkrRpc(chainSegment, 'eth_gasPrice', []);
-  cache.set(key, { value, storedAt: Date.now() });
+  cache.set(key, value, GAS_PRICE_CACHE_TTL_MS);
   return value;
 }
 

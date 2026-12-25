@@ -8,13 +8,13 @@
 // there is with our own ANKR_API_KEY.
 
 import { checkBudget } from './ankrRpc.js';
+import { BoundedCache } from './boundedCache.js';
 
 const BLOCKSCOUT_CALL_TIMEOUT_MS = Number(process.env.BLOCKSCOUT_CALL_TIMEOUT_MS) || 8_000;
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
 const CACHE_TTL_MS = Number(process.env.BLOCKSCOUT_CACHE_TTL_MS) || 30_000;
-const MAX_CACHE_ENTRIES = 500;
 
-const cache = new Map();
+const cache = new BoundedCache('blockscout', { ttlMs: CACHE_TTL_MS });
 
 export class TokenNotFoundError extends Error {
   constructor(message) {
@@ -118,8 +118,8 @@ async function ankrHoldersCount(ankrChain, tokenAddress) {
 export async function getTokenInfo(host, tokenAddress, ankrChain) {
   const key = `${host}:${tokenAddress}`;
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.storedAt < CACHE_TTL_MS) {
-    return hit.value;
+  if (hit !== undefined) {
+    return hit;
   }
 
   let value;
@@ -138,10 +138,7 @@ export async function getTokenInfo(host, tokenAddress, ankrChain) {
     value = { holdersCount: fallback.holdersCount, name: null, symbol: null, decimals: null };
   }
 
-  cache.set(key, { value, storedAt: Date.now() });
-  if (cache.size > MAX_CACHE_ENTRIES) {
-    cache.delete(cache.keys().next().value);
-  }
+  cache.set(key, value);
   return value;
 }
 

@@ -5,6 +5,8 @@
 // - OpenPhish community feed and the CERT Polska Warning List are plain text
 //   lists, downloaded and cached.
 
+import { estimateBytes } from './boundedCache.js';
+
 const DNS_TIMEOUT_MS = 6_000;
 const FEED_TIMEOUT_MS = 20_000;
 const OPENPHISH_URL = 'https://openphish.com/feed.txt';
@@ -78,24 +80,46 @@ export const checkCloudflareSecurity = (host) =>
 export const checkAdGuard = (host) =>
   dnsFilter('AdGuard DNS blocklist', 'https://dns.adguard-dns.com/resolve', host);
 
+// Not a BoundedCache: the last good copy of each list is kept past its age on
+// purpose, to answer from when a new download fails. Three lists, no more.
 const cache = new Map();
+const sizesLogged = new Set();
 // Tests only: forget downloaded lists.
 export function resetFeedCacheForTests() { cache.clear(); }
-async function cachedList(url, ttl) {
+const toLines = (text) => text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+// A list that is only searched for exact names is kept as one lowercased string,
+// which costs about its file size; an array plus a Set costs several times that.
+const toNameList = (text) => {
+  const lines = toLines(text);
+  return { size: lines.length, text: `\n${lines.join('\n').toLowerCase()}\n` };
+};
+
+async function cachedList(url, ttl, build = toLines) {
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < ttl) return hit.value;
   if (hit?.pending) return hit.pending;
   const pending = (async () => {
     const res = await fetchWithTimeout(url, FEED_TIMEOUT_MS, { redirect: 'follow' });
     if (!res.ok) throw new Error(`status ${res.status}`);
-    const lines = (await res.text()).split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    return lines;
+    const text = await res.text();
+    // The download worked, so the old copy is not needed as a fallback any
+    // more. Let it go before the new one is built.
+    if (hit) hit.value = undefined;
+    const value = build(text);
+    if (!sizesLogged.has(url)) {
+      sizesLogged.add(url);
+      const count = value.size ?? value.length;
+      console.log(`threat list ${url}: ${count} lines, about ${(estimateBytes(value) / 1048576).toFixed(1)} MB held`);
+    }
+    return value;
   })();
-  cache.set(url, { ...(hit ?? {}), pending });
+  // `hit` keeps the old copy for the fallback; the pending entry must not.
+  cache.set(url, { pending });
   try {
-    const lines = await pending;
-    cache.set(url, { at: Date.now(), value: lines });
-    return lines;
+    const value = await pending;
+    cache.set(url, { at: Date.now(), value });
+    return value;
   } catch (err) {
     if (hit?.value) { cache.set(url, hit); return hit.value; }
     cache.delete(url);
@@ -130,12 +154,9 @@ export async function checkOpenPhish(host) {
 export async function checkCertPl(host) {
   const name = 'CERT Polska Warning List';
   try {
-    const lines = await cachedList(CERTPL_URL, CERTPL_TTL_MS);
-    const set = cache.get(`${CERTPL_URL}#set`)?.lines === lines
-      ? cache.get(`${CERTPL_URL}#set`).set
-      : (() => { const s = new Set(lines.map((l) => l.toLowerCase())); cache.set(`${CERTPL_URL}#set`, { lines, set: s }); return s; })();
-    const hit = hostAndParents(host).find((h) => set.has(h));
-    return { name, checked: true, flagged: Boolean(hit), match: hit ?? null, size: lines.length };
+    const list = await cachedList(CERTPL_URL, CERTPL_TTL_MS, toNameList);
+    const hit = hostAndParents(host).find((h) => list.text.includes(`\n${h}\n`));
+    return { name, checked: true, flagged: Boolean(hit), match: hit ?? null, size: list.size };
   } catch (err) {
     return { name, checked: false, reason: err.message };
   }

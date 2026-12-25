@@ -7,22 +7,30 @@
 // wall-clock budget.
 
 import { checkBudget } from './ankrRpc.js';
+import { BoundedCache } from './boundedCache.js';
+import { textWithoutArrays } from './pruneJson.js';
 
 const DEFILLAMA_CALL_TIMEOUT_MS = Number(process.env.DEFILLAMA_CALL_TIMEOUT_MS) || 8_000;
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
 const PROTOCOL_CACHE_TTL_MS = Number(process.env.DEFILLAMA_PROTOCOL_CACHE_TTL_MS) || 10 * 60_000;
 const CHAIN_LIST_CACHE_TTL_MS = Number(process.env.DEFILLAMA_CHAIN_CACHE_TTL_MS) || 10 * 60_000;
-const MAX_CACHE_ENTRIES = 500;
+// Longer than PREWARM_BODY_INTERVAL_MS, so a warm body does not lapse between
+// two background refreshes.
+const PROTOCOL_BODY_CACHE_TTL_MS = Number(process.env.DEFILLAMA_PROTOCOL_BODY_CACHE_TTL_MS) || 35 * 60_000;
+export const PREWARM_BODY_INTERVAL_MS = 30 * 60_000;
 
-const protocolCache = new Map();
-// Parsed /protocol/{slug} responses. That response is about 11 MB for a large
-// protocol and takes 3 to 17 seconds, so each one is parsed once, kept for the
-// cache lifetime and refreshed in the background by prewarmProtocolTvl.
-const protocolBodyCache = new Map();
+const protocolCache = new BoundedCache('defiTvl', { ttlMs: PROTOCOL_CACHE_TTL_MS });
+// Trimmed /protocol/{slug} responses. The response itself is about 11 MB for a
+// large protocol and takes 3 to 17 seconds, so only the fields answers read are
+// kept, and the common ones are refreshed in the background.
+const protocolBodyCache = new BoundedCache('defiProtocolBody', { ttlMs: PROTOCOL_BODY_CACHE_TTL_MS });
+const protocolBodyLoads = new Map(); // slug -> download in progress
+// Per-token history: about half of a large body, and nothing here reads it.
+const UNREAD_ARRAYS = ['tokens', 'tokensInUsd'];
 let chainListCache = null;
 let protocolListCache = null;
-const priceCache = new Map();
 const PRICE_CACHE_TTL_MS = Number(process.env.DEFILLAMA_PRICE_CACHE_TTL_MS) || 15_000;
+const priceCache = new BoundedCache('defiPrice', { ttlMs: PRICE_CACHE_TTL_MS });
 const PROTOCOL_LIST_CACHE_TTL_MS = Number(process.env.DEFILLAMA_PROTOCOL_LIST_CACHE_TTL_MS) || 300_000;
 
 // Real rebrands/renames verified live against DefiLlama's own data
@@ -108,6 +116,7 @@ function isRetryableFailure(statusCode, errName) {
 export function resetDefiLlamaCache() {
   protocolCache.clear();
   protocolBodyCache.clear();
+  protocolBodyLoads.clear();
   chainListCache = null;
   protocolListCache = null;
   priceCache.clear();
@@ -129,7 +138,8 @@ async function resolveProtocolSlug(rawSlug) {
     const res = await fetchDefiLlama('api.llama.fi', '/protocols');
     if (res.status !== 200) return null;
     const list = await res.json();
-    protocolListCache = { value: list, storedAt: Date.now() };
+    const value = list.map(({ slug, name, tvl }) => ({ slug, name, tvl }));
+    protocolListCache = { value, storedAt: Date.now() };
   }
 
   const needle = rawSlug.trim().toLowerCase();
@@ -214,9 +224,7 @@ export async function getProtocolTvl(rawSlug) {
   const slug = PROTOCOL_ALIASES[trimmed.toLowerCase()] ?? trimmed;
   const key = `protocol:${slug}`;
   const hit = protocolCache.get(key);
-  if (hit && Date.now() - hit.storedAt < PROTOCOL_CACHE_TTL_MS) {
-    return hit.value;
-  }
+  if (hit !== undefined) return hit;
 
   let res = await fetchDefiLlama('api.llama.fi', `/tvl/${encodeURIComponent(slug)}`);
   let text = res.status === 200 ? await res.text() : null;
@@ -235,10 +243,7 @@ export async function getProtocolTvl(rawSlug) {
     throw new ProtocolNotFoundError(`no DefiLlama protocol found for slug '${rawSlug}'`);
   }
 
-  protocolCache.set(key, { value: tvl, storedAt: Date.now() });
-  if (protocolCache.size > MAX_CACHE_ENTRIES) {
-    protocolCache.delete(protocolCache.keys().next().value);
-  }
+  protocolCache.set(key, tvl);
   return tvl;
 }
 
@@ -258,9 +263,24 @@ function changePct(points, secondsBack) {
   return ((last.totalLiquidityUSD - ref.totalLiquidityUSD) / ref.totalLiquidityUSD) * 100;
 }
 
-async function loadProtocolBody(rawSlug, slug) {
-  const hit = protocolBodyCache.get(slug);
-  if (hit && Date.now() - hit.storedAt < PROTOCOL_CACHE_TTL_MS) return hit.value;
+// refresh: download even when a copy is held. A failed refresh leaves the held
+// copy in place.
+async function loadProtocolBody(rawSlug, slug, { refresh = false } = {}) {
+  if (!refresh) {
+    const hit = protocolBodyCache.get(slug);
+    if (hit !== undefined) return hit;
+  }
+  // Two questions about one protocol share one download and one parse.
+  // A shared download that fails may have failed on the other caller's time
+  // budget, so a caller who joined it tries once on their own.
+  const running = protocolBodyLoads.get(slug);
+  if (running) return running.catch(() => downloadProtocolBody(rawSlug, slug));
+  const load = downloadProtocolBody(rawSlug, slug).finally(() => protocolBodyLoads.delete(slug));
+  protocolBodyLoads.set(slug, load);
+  return load;
+}
+
+async function downloadProtocolBody(rawSlug, slug) {
   let res = await fetchDefiLlama('api.llama.fi', `/protocol/${encodeURIComponent(slug)}`);
   if (res.status !== 200) {
     const resolved = await resolveProtocolSlug(slug);
@@ -269,7 +289,9 @@ async function loadProtocolBody(rawSlug, slug) {
   if (res.status !== 200) {
     throw new ProtocolNotFoundError(`no DefiLlama protocol found for slug '${rawSlug}'`);
   }
-  const body = await res.json();
+  const body = typeof res.arrayBuffer === 'function'
+    ? JSON.parse(textWithoutArrays(Buffer.from(await res.arrayBuffer()), UNREAD_ARRAYS))
+    : await res.json();
   const history = {};
   for (const [name, data] of Object.entries(body?.chainTvls ?? {})) {
     if (Array.isArray(data?.tvl)) history[name.toLowerCase()] = data.tvl.slice(-10);
@@ -285,8 +307,7 @@ async function loadProtocolBody(rawSlug, slug) {
     history,
     totalSeries,
   };
-  protocolBodyCache.set(slug, { value, storedAt: Date.now() });
-  if (protocolBodyCache.size > 60) protocolBodyCache.delete(protocolBodyCache.keys().next().value);
+  protocolBodyCache.set(slug, value);
   return value;
 }
 
@@ -326,9 +347,8 @@ export async function getProtocolChainDetail(rawSlug, rawChainName) {
 export function peekProtocolDetail(rawSlug) {
   const trimmed = String(rawSlug).trim();
   const slug = PROTOCOL_ALIASES[trimmed.toLowerCase()] ?? trimmed;
-  const hit = protocolBodyCache.get(slug);
-  if (!hit || Date.now() - hit.storedAt >= PROTOCOL_CACHE_TTL_MS) return null;
-  const b = hit.value;
+  const b = protocolBodyCache.get(slug);
+  if (b === undefined) return null;
   return {
     name: b.name,
     symbol: b.symbol,
@@ -365,22 +385,24 @@ export async function getProtocolChainTvl(rawSlug, rawChainName) {
 }
 
 // Fills the caches for the protocols people ask about most, so a question
-// does not wait on the large /protocol response.
+// does not wait on a download. The figures are small and refreshed often; the
+// large /protocol bodies are refreshed rarely and strictly one at a time, so
+// two of them are never being parsed together.
 const PREWARM_PROTOCOLS = ['aave', 'uniswap', 'curve-finance', 'lido', 'makerdao', 'compound-finance', 'pancakeswap', 'sushiswap', 'balancer', 'convex-finance'];
-export async function prewarmProtocolTvl() {
+export async function prewarmTvlFigures() {
   getChainTvl('Ethereum').catch(() => {});
   getDefiTotalTvl().catch(() => {});
-  let next = 0;
-  const worker = async () => {
-    while (next < PREWARM_PROTOCOLS.length) {
-      const slug = PREWARM_PROTOCOLS[next++];
-      try {
-        await loadProtocolBody(slug, PROTOCOL_ALIASES[slug] ?? slug);
-        await getProtocolTvl(slug);
-      } catch { /* retried on the next cycle */ }
-    }
-  };
-  await Promise.all([worker(), worker()]);
+  for (const slug of PREWARM_PROTOCOLS) {
+    try { await getProtocolTvl(slug); } catch { /* retried on the next cycle */ }
+  }
+}
+
+export async function prewarmProtocolTvl() {
+  for (const slug of PREWARM_PROTOCOLS) {
+    try {
+      await loadProtocolBody(slug, PROTOCOL_ALIASES[slug] ?? slug, { refresh: true });
+    } catch { /* retried on the next cycle */ }
+  }
 }
 
 // Returns current TVL in USD for a chain name (e.g. "Ethereum", matched
@@ -423,9 +445,7 @@ export async function getChainTvl(rawChainName) {
 export async function getCoinPrice(coinKey) {
   const cacheKeyStr = `price:${coinKey}`;
   const hit = priceCache.get(cacheKeyStr);
-  if (hit && Date.now() - hit.storedAt < PRICE_CACHE_TTL_MS) {
-    return hit.value;
-  }
+  if (hit !== undefined) return hit;
 
   const res = await fetchDefiLlama('coins.llama.fi', `/prices/current/${encodeURIComponent(coinKey)}`);
   if (res.status !== 200) {
@@ -442,10 +462,7 @@ export async function getCoinPrice(coinKey) {
     symbol: entry.symbol ?? null,
     asOfUnix: entry.timestamp ?? null,
   };
-  priceCache.set(cacheKeyStr, { value, storedAt: Date.now() });
-  if (priceCache.size > MAX_CACHE_ENTRIES) {
-    priceCache.delete(priceCache.keys().next().value);
-  }
+  priceCache.set(cacheKeyStr, value);
   return value;
 }
 
@@ -462,14 +479,12 @@ export async function getCoinPrice(coinKey) {
 //
 // Past prices never change, so these are cached far longer than live ones.
 const HISTORICAL_PRICE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const historicalPriceCache = new Map();
+const historicalPriceCache = new BoundedCache('defiHistoricalPrice', { ttlMs: HISTORICAL_PRICE_CACHE_TTL_MS });
 
 export async function getHistoricalCoinPrice(coinKey, unixSeconds) {
   const cacheKeyStr = `historical:${coinKey}:${unixSeconds}`;
   const hit = historicalPriceCache.get(cacheKeyStr);
-  if (hit && Date.now() - hit.storedAt < HISTORICAL_PRICE_CACHE_TTL_MS) {
-    return hit.value;
-  }
+  if (hit !== undefined) return hit;
 
   const res = await fetchDefiLlama(
     'coins.llama.fi',
@@ -489,9 +504,6 @@ export async function getHistoricalCoinPrice(coinKey, unixSeconds) {
     symbol: entry.symbol ?? null,
     asOfUnix: entry.timestamp ?? unixSeconds,
   };
-  historicalPriceCache.set(cacheKeyStr, { value, storedAt: Date.now() });
-  if (historicalPriceCache.size > MAX_CACHE_ENTRIES) {
-    historicalPriceCache.delete(historicalPriceCache.keys().next().value);
-  }
+  historicalPriceCache.set(cacheKeyStr, value);
   return value;
 }

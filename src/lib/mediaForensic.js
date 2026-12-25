@@ -6,11 +6,13 @@
 //   2. example.com style placeholder links: no real file exists there.
 // Anything else returns null and the caller falls back to the LLM judge.
 
+import { BoundedCache } from './boundedCache.js';
+
 const API = 'https://commons.wikimedia.org/w/api.php';
 const UA = 'txlens-miner/1.0';
 const TIMEOUT_MS = 6000;
 
-const cache = new Map(); // file name -> record (successful lookups only)
+const cache = new BoundedCache('mediaForensic'); // file name -> record (successful lookups only)
 
 export function findUrls(text) {
   return [...String(text ?? '').matchAll(/https?:\/\/[^\s"'<>)\]]+/gi)].map((m) => m[0].replace(/[.,;:!?]+$/, ''));

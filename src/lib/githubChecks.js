@@ -3,14 +3,16 @@
 // model's reading of the question. Public repositories only. A GITHUB_TOKEN
 // (no scopes needed) lifts the limit from 60 to 5000 requests an hour.
 
+import { BoundedCache } from './boundedCache.js';
+
 const API = 'https://api.github.com';
 const TIMEOUT_MS = 6000;
 const CACHE_MS = 10 * 60 * 1000;
-const cache = new Map();
+const cache = new BoundedCache('github', { ttlMs: CACHE_MS });
 
 async function getJson(path) {
   const hit = cache.get(path);
-  if (hit && hit.until > Date.now()) return hit.value;
+  if (hit !== undefined) return hit;
   const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'txlens-miner' };
   if (process.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   let value = null;
@@ -20,7 +22,7 @@ async function getJson(path) {
   } catch {
     value = null;
   }
-  if (value) cache.set(path, { value, until: Date.now() + CACHE_MS });
+  if (value) cache.set(path, value);
   return value;
 }
 

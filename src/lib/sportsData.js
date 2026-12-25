@@ -5,6 +5,8 @@
 // team it cannot find falls through to the route's searchWeb fallback
 // rather than being reported as "no such team".
 
+import { BoundedCache } from './boundedCache.js';
+
 const SPORTSDB_BASE = `https://www.thesportsdb.com/api/v1/json/${process.env.SPORTSDB_KEY || '123'}`;
 const REQUEST_TIMEOUT_MS = Number(process.env.SPORTSDB_TIMEOUT_MS) || 8_000;
 const CACHE_TTL_MS = Number(process.env.SPORTSDB_CACHE_TTL_MS) || 3 * 60_000;
@@ -19,36 +21,12 @@ export class SportsUpstreamError extends Error {
   }
 }
 
-class TtlCache {
-  constructor(maxEntries = MAX_CACHE_ENTRIES) {
-    this.maxEntries = maxEntries;
-    this.store = new Map();
-  }
-
-  get(key) {
-    const entry = this.store.get(key);
-    if (!entry) return undefined;
-    if (Date.now() > entry.expiresAt) {
-      this.store.delete(key);
-      return undefined;
-    }
-    return entry.value;
-  }
-
-  set(key, value, ttlMs) {
-    if (this.store.size >= this.maxEntries && !this.store.has(key)) {
-      this.store.delete(this.store.keys().next().value);
-    }
-    this.store.set(key, { value, expiresAt: Date.now() + ttlMs });
-  }
-}
-
-const teamCache = new TtlCache();
-const eventsCache = new TtlCache();
+const teamCache = new BoundedCache('sportsTeam');
+const eventsCache = new BoundedCache('sportsEvents');
 
 export function __clearSportsCacheForTesting() {
-  teamCache.store.clear();
-  eventsCache.store.clear();
+  teamCache.clear();
+  eventsCache.clear();
 }
 
 async function fetchJson(url, label) {

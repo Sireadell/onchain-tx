@@ -7,6 +7,7 @@
 // Other central banks are not covered and a question about one is told so.
 
 import { fetchPrimeRate } from './loanRates.js';
+import { BoundedCache } from './boundedCache.js';
 
 const ECB_BASE = process.env.ECB_BASE || 'https://data-api.ecb.europa.eu/service/data/FM/B.U2.EUR.4F.KR';
 const BOC_URL = process.env.BOC_URL || 'https://www.bankofcanada.ca/valet/observations/V39079/json?recent=1';
@@ -28,16 +29,16 @@ export class PolicyRateUpstreamError extends Error {
   }
 }
 
-const cache = new Map();
+const cache = new BoundedCache('policyRates', { ttlMs: CACHE_TTL_MS });
 export function __clearPolicyRatesCacheForTesting() {
   cache.clear();
 }
 
 async function cached(key, load) {
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.value;
+  if (hit !== undefined) return hit;
   const value = await load();
-  cache.set(key, { at: Date.now(), value });
+  cache.set(key, value);
   return value;
 }
 

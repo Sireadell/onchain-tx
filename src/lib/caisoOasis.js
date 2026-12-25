@@ -5,6 +5,7 @@
 // with zlib instead of adding a dependency.
 
 import zlib from 'node:zlib';
+import { BoundedCache } from './boundedCache.js';
 
 const BASE = 'https://oasis.caiso.com/oasisapi/SingleZip';
 
@@ -75,7 +76,7 @@ export function parseOasisCsv(text) {
 // OASIS allows about one request every 5 seconds, and the scorer often asks
 // the same question several times in a few minutes. So answers are cached
 // (past intervals for a day, recent ones for 5 minutes) and calls are spaced.
-const cache = new Map();
+const cache = new BoundedCache('caiso');
 let nextSlot = 0;
 async function spaced() {
   const now = Date.now();
@@ -89,12 +90,11 @@ async function spaced() {
 export async function fetchCaisoLmp(opts) {
   const key = `${opts.market}|${opts.node}|${opts.start.toISOString()}|${opts.end.toISOString()}`;
   const hit = cache.get(key);
-  if (hit && Date.now() < hit.until) return hit.value;
+  if (hit !== undefined) return hit;
   const value = await fetchCaisoLmpUncached(opts);
   const settled = opts.end.getTime() < Date.now() - 2 * 3600e3;
   if (value.intervals.length) {
-    if (cache.size > 300) cache.delete(cache.keys().next().value);
-    cache.set(key, { value, until: Date.now() + (settled ? 24 * 3600e3 : 5 * 60e3) });
+    cache.set(key, value, settled ? 24 * 3600e3 : 5 * 60e3);
   }
   return value;
 }
