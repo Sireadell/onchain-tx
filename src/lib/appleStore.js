@@ -3,17 +3,19 @@
 // every model on sale; a MacBook buy page names the chips on sale). Apple
 // publishes no unit counts, and the reply says so.
 
+import { BoundedCache } from './boundedCache.js';
+
 const STORE = 'https://www.apple.com/shop';
-const cache = new Map();
 const TTL_MS = 30 * 60 * 1000;
+const cache = new BoundedCache('appleStore', { ttlMs: TTL_MS });
 
 async function getText(url, ms = 8000) {
   const hit = cache.get(url);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
+  if (hit !== undefined) return hit;
   const res = await fetch(url, { signal: AbortSignal.timeout(ms), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; txlens-miner)' } });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const value = await res.text();
-  cache.set(url, { at: Date.now(), value });
+  cache.set(url, value);
   return value;
 }
 

@@ -6,15 +6,15 @@
 // the EPA file and the model said 79.
 
 import { unzipFirst } from './caisoOasis.js';
+import { BoundedCache } from './boundedCache.js';
 
 const FILE_URL = (year) => `https://aqs.epa.gov/aqsweb/airdata/daily_aqi_by_county_${year}.zip`;
 const CACHE_TTL_MS = 12 * 60 * 60 * 1000;
-const MAX_YEARS_CACHED = 2;
 const TIMEOUT_MS = 25_000;
 
-// year -> { text, at } ; the CSV text is kept whole (about 26 MB a year) and
+// year -> CSV text; the CSV text is kept whole (about 26 MB a year) and
 // searched with indexOf, far smaller than an object per row.
-const cache = new Map();
+const cache = new BoundedCache('epaAqi', { ttlMs: CACHE_TTL_MS });
 const inflight = new Map();
 
 export function __resetEpaCacheForTesting() {
@@ -35,15 +35,14 @@ export function parseCountyKey(text) {
 
 async function loadYear(year) {
   const hit = cache.get(year);
-  if (hit && Date.now() - hit.at < CACHE_TTL_MS) return hit.text;
+  if (hit !== undefined) return hit;
   if (inflight.has(year)) return inflight.get(year);
   const p = (async () => {
     const res = await fetch(FILE_URL(year), { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { 'user-agent': 'txlens-miner/1.0' } });
     if (res.status === 404) return null;
     if (!res.ok) throw new Error(`aqs.epa.gov returned HTTP ${res.status}`);
     const { text } = unzipFirst(Buffer.from(await res.arrayBuffer()));
-    cache.set(year, { text, at: Date.now() });
-    while (cache.size > MAX_YEARS_CACHED) cache.delete(cache.keys().next().value);
+    cache.set(year, text);
     return text;
   })().finally(() => inflight.delete(year));
   inflight.set(year, p);

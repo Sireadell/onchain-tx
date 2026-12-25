@@ -7,6 +7,8 @@
 // published, not a prediction of future agency action. This endpoint never
 // predicts; it reports what already exists in the public record.
 
+import { BoundedCache } from './boundedCache.js';
+
 const FEDERAL_REGISTER_URL = 'https://www.federalregister.gov/api/v1/documents.json';
 const REQUEST_TIMEOUT_MS = Number(process.env.REGULATORY_TIMEOUT_MS) || 8_000;
 const CACHE_TTL_MS = Number(process.env.REGULATORY_CACHE_TTL_MS) || 15 * 60_000;
@@ -31,34 +33,10 @@ export class RegulatoryLookupError extends Error {
   }
 }
 
-class TtlCache {
-  constructor(maxEntries = MAX_CACHE_ENTRIES) {
-    this.maxEntries = maxEntries;
-    this.store = new Map();
-  }
-
-  get(key) {
-    const entry = this.store.get(key);
-    if (!entry) return undefined;
-    if (Date.now() > entry.expiresAt) {
-      this.store.delete(key);
-      return undefined;
-    }
-    return entry.value;
-  }
-
-  set(key, value, ttlMs) {
-    if (this.store.size >= this.maxEntries && !this.store.has(key)) {
-      this.store.delete(this.store.keys().next().value);
-    }
-    this.store.set(key, { value, expiresAt: Date.now() + ttlMs });
-  }
-}
-
-const searchCache = new TtlCache();
+const searchCache = new BoundedCache('regulatory');
 
 export function __clearRegulatoryCacheForTesting() {
-  searchCache.store.clear();
+  searchCache.clear();
 }
 
 async function fetchWithTimeout(url) {

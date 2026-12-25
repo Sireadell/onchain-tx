@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 import { parsePublicUrl, assertResolvesPublic } from './ssrfGuard.js';
 import { geminiModels, hasGemini, nextGeminiKey } from './llmProviders.js';
+import { BoundedCache } from './boundedCache.js';
 
 const API = 'https://generativelanguage.googleapis.com/v1beta/models';
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
@@ -13,8 +14,8 @@ const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
 class ImageError extends Error {}
 
 // The same image is asked about again and again; a caption that worked is kept for a day.
-const seenCaptions = new Map();
 const DAY_MS = 24 * 3_600_000;
+const seenCaptions = new BoundedCache('imageCaption', { ttlMs: DAY_MS });
 
 export function imageUrlFrom(text) {
   const m = String(text ?? '').match(/https?:\/\/[^\s"'<>]+/i);
@@ -118,10 +119,10 @@ export async function captionImage(text) {
   let seen;
   const key = `${image.sha256}|${instructionFrom(text)}`;
   const kept = seenCaptions.get(key);
-  if (kept && Date.now() - kept.at < DAY_MS) seen = kept.seen;
+  if (kept !== undefined) seen = kept.seen;
   else {
     try { seen = await describe(image, instructionFrom(text), fileNameHint(url), deadline); } catch { return null; }
-    seenCaptions.set(key, { seen, at: Date.now() });
+    seenCaptions.set(key, { seen });
   }
   const kb = Math.max(1, Math.round(image.buf.length / 1024));
   const hash = pinned

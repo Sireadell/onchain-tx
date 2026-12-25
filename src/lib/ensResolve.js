@@ -4,6 +4,8 @@
 // network call; any other .eth name is looked up through the public ENS
 // resolver API and cached.
 
+import { BoundedCache } from './boundedCache.js';
+
 const ENS_WELL_KNOWN = {
   'vitalik.eth': '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045',
 };
@@ -11,7 +13,7 @@ const ENS_WELL_KNOWN = {
 const ENS_NAME_RE = /\b[a-z0-9][a-z0-9-]*(?:\.[a-z0-9][a-z0-9-]*)*\.eth\b/i;
 const ENS_TIMEOUT_MS = Number(process.env.ENS_TIMEOUT_MS) || 4_000;
 const CACHE_TTL_MS = 10 * 60 * 1000;
-const cache = new Map();
+const cache = new BoundedCache('ens', { ttlMs: CACHE_TTL_MS });
 
 export function findEnsName(text) {
   if (typeof text !== 'string') return null;
@@ -27,7 +29,7 @@ export async function resolveEnsName(name) {
   if (!ENS_NAME_RE.test(key)) return null;
   if (ENS_WELL_KNOWN[key]) return ENS_WELL_KNOWN[key];
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.storedAt < CACHE_TTL_MS) return hit.value;
+  if (hit !== undefined) return hit;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), ENS_TIMEOUT_MS);
   try {
@@ -38,7 +40,7 @@ export async function resolveEnsName(name) {
     if (!res.ok) return null;
     const body = await res.json();
     const address = typeof body?.address === 'string' && /^0x[0-9a-fA-F]{40}$/.test(body.address) ? body.address : null;
-    cache.set(key, { value: address, storedAt: Date.now() });
+    cache.set(key, address);
     return address;
   } catch {
     return null;

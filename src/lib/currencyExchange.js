@@ -3,6 +3,8 @@
 // carries ECB's own currency list (major fiat, no crypto, no gold), so a
 // symbol outside that list is answered honestly rather than guessed at.
 
+import { BoundedCache } from './boundedCache.js';
+
 const FRANKFURTER_URL = 'https://api.frankfurter.app';
 const REQUEST_TIMEOUT_MS = Number(process.env.CURRENCY_TIMEOUT_MS) || 8_000;
 const CACHE_TTL_MS = Number(process.env.CURRENCY_CACHE_TTL_MS) || 5 * 60_000;
@@ -27,36 +29,12 @@ export class CurrencyLookupError extends Error {
   }
 }
 
-class TtlCache {
-  constructor(maxEntries = MAX_CACHE_ENTRIES) {
-    this.maxEntries = maxEntries;
-    this.store = new Map();
-  }
-
-  get(key) {
-    const entry = this.store.get(key);
-    if (!entry) return undefined;
-    if (Date.now() > entry.expiresAt) {
-      this.store.delete(key);
-      return undefined;
-    }
-    return entry.value;
-  }
-
-  set(key, value, ttlMs) {
-    if (this.store.size >= this.maxEntries && !this.store.has(key)) {
-      this.store.delete(this.store.keys().next().value);
-    }
-    this.store.set(key, { value, expiresAt: Date.now() + ttlMs });
-  }
-}
-
-const rateCache = new TtlCache();
-const symbolsCache = new TtlCache();
+const rateCache = new BoundedCache('currencyRate');
+const symbolsCache = new BoundedCache('currencySymbols');
 
 export function __clearCurrencyCacheForTesting() {
-  rateCache.store.clear();
-  symbolsCache.store.clear();
+  rateCache.clear();
+  symbolsCache.clear();
 }
 
 // Plain-English currency names people actually type ("dollars", "euros",

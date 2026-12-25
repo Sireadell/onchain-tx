@@ -5,6 +5,8 @@
 // filers), quarterly figures from 10-Q filings. Companies that do not file
 // with the SEC are reported as not found rather than guessed at.
 
+import { BoundedCache } from './boundedCache.js';
+
 const TICKERS_URL = process.env.SEC_TICKERS_URL || 'https://www.sec.gov/files/company_tickers.json';
 const CONCEPT_BASE = process.env.SEC_CONCEPT_BASE || 'https://data.sec.gov/api/xbrl/companyconcept';
 // The SEC asks every automated caller to identify itself.
@@ -13,7 +15,6 @@ const SUBMISSIONS_BASE = process.env.SEC_SUBMISSIONS_BASE || 'https://data.sec.g
 const REQUEST_TIMEOUT_MS = Number(process.env.FINANCIAL_TIMEOUT_MS) || 8_000;
 const TICKERS_TTL_MS = 6 * 3_600_000;
 const CONCEPT_TTL_MS = Number(process.env.FINANCIAL_CACHE_TTL_MS) || 30 * 60_000;
-const MAX_CACHE_ENTRIES = 400;
 
 export const SEC_ATTRIBUTION = 'SEC EDGAR (sec.gov), the numbers each company filed in its own 10-K and 10-Q reports, via the public XBRL API.';
 
@@ -24,17 +25,16 @@ export class FinancialUpstreamError extends Error {
   }
 }
 
-const cache = new Map();
+const cache = new BoundedCache('financial');
 export function __clearFinancialCacheForTesting() {
   cache.clear();
 }
 
 async function cached(key, ttl, load) {
   const hit = cache.get(key);
-  if (hit && Date.now() - hit.at < ttl) return hit.value;
+  if (hit !== undefined) return hit;
   const value = await load();
-  if (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
-  cache.set(key, { at: Date.now(), value });
+  cache.set(key, value, ttl);
   return value;
 }
 

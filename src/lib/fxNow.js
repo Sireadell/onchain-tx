@@ -2,11 +2,12 @@
 // open.er-api.com (166 currencies, no key) for pairs the ECB does not carry.
 
 import { convertCurrency, CurrencyLookupError, CurrencyUpstreamError } from './currencyExchange.js';
+import { BoundedCache } from './boundedCache.js';
 
 const ER_API_URL = 'https://open.er-api.com/v6/latest';
 const REQUEST_TIMEOUT_MS = 8_000;
 const CACHE_TTL_MS = 5 * 60_000;
-const tableCache = new Map();
+const tableCache = new BoundedCache('fxNow', { ttlMs: CACHE_TTL_MS });
 
 export function __clearFxNowCacheForTesting() {
   tableCache.clear();
@@ -14,7 +15,7 @@ export function __clearFxNowCacheForTesting() {
 
 async function erApiTable(base) {
   const hit = tableCache.get(base);
-  if (hit && Date.now() < hit.expiresAt) return hit.value;
+  if (hit !== undefined) return hit;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
@@ -25,7 +26,7 @@ async function erApiTable(base) {
     const body = await res.json();
     if (body?.result !== 'success' || !body.rates) return null;
     const value = { rates: body.rates, updatedAt: body.time_last_update_utc ?? null };
-    tableCache.set(base, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+    tableCache.set(base, value);
     return value;
   } catch {
     return null;

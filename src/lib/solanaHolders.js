@@ -6,17 +6,18 @@
 // is available.
 
 import { getJson } from './liveJson.js';
+import { BoundedCache } from './boundedCache.js';
 
 export const HOLDER_SOURCE = 'Jupiter token index';
 const HOLDER_URL = 'https://lite-api.jup.ag/tokens/v2/search?query=';
 const TTL_MS = 5 * 60 * 1000;
-const cache = new Map();
+const cache = new BoundedCache('solanaHolders', { ttlMs: TTL_MS });
 
 export function resetHolderCache() { cache.clear(); }
 
 export async function fetchSolanaHolderCount(mint) {
   const hit = cache.get(mint);
-  if (hit && Date.now() - hit.at < TTL_MS) return hit.value;
+  if (hit !== undefined) return hit;
   let value = null;
   try {
     const rows = await getJson(HOLDER_URL + encodeURIComponent(mint), { timeoutMs: 6000 });
@@ -27,6 +28,6 @@ export async function fetchSolanaHolderCount(mint) {
     value = null;
   }
   // Remember misses for a short time too, so a down source cannot stall every request.
-  cache.set(mint, { at: Date.now(), value });
+  cache.set(mint, value);
   return value;
 }

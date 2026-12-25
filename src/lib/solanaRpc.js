@@ -14,6 +14,7 @@
 // call counts against the per-request budget from ankrRpc.js.
 
 import { checkBudget } from './ankrRpc.js';
+import { BoundedCache } from './boundedCache.js';
 
 const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const B58_INDEX = new Map([...B58].map((c, i) => [c, i]));
@@ -138,8 +139,8 @@ function safeHost(url) {
   try { return new URL(url).host; } catch { return 'endpoint'; }
 }
 
-const cache = new Map();
 const CACHE_MS = 8_000;
+const cache = new BoundedCache('solanaRpc', { ttlMs: CACHE_MS });
 export function resetSolanaCache() { cache.clear(); }
 
 async function callOne(url, method, params) {
@@ -167,13 +168,13 @@ async function callOne(url, method, params) {
 export async function solanaRpc(method, params = []) {
   const key = `${method}:${JSON.stringify(params)}`;
   const hit = cache.get(key);
-  if (hit && hit.at > Date.now() - CACHE_MS) return hit.value;
+  if (hit !== undefined) return hit;
   let last = null;
   for (const url of solanaEndpoints()) {
     checkBudget();
     try {
       const value = await callOne(url, method, params);
-      cache.set(key, { at: Date.now(), value });
+      cache.set(key, value);
       return value;
     } catch (err) {
       if (err.rpcError) throw err;

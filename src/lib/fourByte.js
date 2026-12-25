@@ -1,4 +1,6 @@
-const cache = new Map();
+import { BoundedCache } from './boundedCache.js';
+
+const cache = new BoundedCache('methodSignature');
 const LOOKUP_TIMEOUT_MS = 2_000;
 
 // Canonical standard selectors take precedence over the crowd-sourced

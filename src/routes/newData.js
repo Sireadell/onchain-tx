@@ -15,6 +15,7 @@ import { searchWeb, hasWebSearchProvider } from '../lib/webSearch.js';
 import { parsePublicUrl, assertResolvesPublic } from '../lib/ssrfGuard.js';
 import { reserveCheck } from '../lib/assetReserve.js';
 import { parseCountyKey, countyDailyAqi } from '../lib/epaCountyAqi.js';
+import { BoundedCache } from '../lib/boundedCache.js';
 
 const params = (req) => (req.method === 'GET' ? req.query : req.body) ?? {};
 const get = (p, keys) => firstUsableValue(...keys.map((k) => p?.[k]));
@@ -244,12 +245,16 @@ export const airQualityRouter = both(Router(), async (req, res) => {
 });
 
 /* ---------- CRYPTO_YIELD_RATE ---------- */
-let poolsCache = { at: 0, data: null };
+const poolsCache = new BoundedCache('yieldPools', { ttlMs: 10 * 60_000 });
+// Only the fields the yield answer reads; the feed carries many more.
+const poolFields = ({ pool, symbol, project, chain, apy, apyBase, apyReward, tvlUsd }) => ({ pool, symbol, project, chain, apy, apyBase, apyReward, tvlUsd });
 async function pools() {
-  if (poolsCache.data && Date.now() - poolsCache.at < 10 * 60_000) return poolsCache.data;
+  const held = poolsCache.get('pools');
+  if (held) return held;
   const j = await getJson('https://yields.llama.fi/pools', 30_000);
-  poolsCache = { at: Date.now(), data: j.data };
-  return j.data;
+  const data = Array.isArray(j.data) ? j.data.map(poolFields) : j.data;
+  if (data) poolsCache.set('pools', data);
+  return data;
 }
 export const yieldRouter = both(Router(), async (req, res) => {
   const p = params(req);

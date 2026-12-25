@@ -9,6 +9,8 @@
 // cycling are not guaranteed to be available on it, so a request for either
 // is answered honestly rather than silently substituted with a driving ETA.
 
+import { BoundedCache } from './boundedCache.js';
+
 const OSRM_BASE = 'https://router.project-osrm.org/route/v1';
 const REQUEST_TIMEOUT_MS = Number(process.env.OSRM_TIMEOUT_MS) || 12_000;
 const CACHE_TTL_MS = Number(process.env.OSRM_CACHE_TTL_MS) || 5 * 60_000;
@@ -32,34 +34,10 @@ export class RoutingUpstreamError extends Error {
   }
 }
 
-class TtlCache {
-  constructor(maxEntries = MAX_CACHE_ENTRIES) {
-    this.maxEntries = maxEntries;
-    this.store = new Map();
-  }
-
-  get(key) {
-    const entry = this.store.get(key);
-    if (!entry) return undefined;
-    if (Date.now() > entry.expiresAt) {
-      this.store.delete(key);
-      return undefined;
-    }
-    return entry.value;
-  }
-
-  set(key, value, ttlMs) {
-    if (this.store.size >= this.maxEntries && !this.store.has(key)) {
-      this.store.delete(this.store.keys().next().value);
-    }
-    this.store.set(key, { value, expiresAt: Date.now() + ttlMs });
-  }
-}
-
-const routeCache = new TtlCache();
+const routeCache = new BoundedCache('routing');
 
 export function __clearRoutingCacheForTesting() {
-  routeCache.store.clear();
+  routeCache.clear();
 }
 
 function round(n) {

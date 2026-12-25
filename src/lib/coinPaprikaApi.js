@@ -21,6 +21,7 @@
 
 import { checkBudget } from './ankrRpc.js';
 import { tokenize } from './entityExtract.js';
+import { BoundedCache } from './boundedCache.js';
 
 const CALL_TIMEOUT_MS = Number(process.env.COINPAPRIKA_CALL_TIMEOUT_MS) || 5_000;
 const RETRY_DELAYS_MS = [500, 1_000];
@@ -31,8 +32,8 @@ const PRICE_CACHE_TTL_MS = Number(process.env.COINPAPRIKA_CACHE_TTL_MS) || 60_00
 // normal traffic.
 const RESOLUTION_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
-const priceCache = new Map();
-const resolutionCache = new Map();
+const priceCache = new BoundedCache('coinPrice', { ttlMs: PRICE_CACHE_TTL_MS });
+const resolutionCache = new BoundedCache('coinResolution', { ttlMs: RESOLUTION_CACHE_TTL_MS });
 
 export function resetCoinPaprikaCache() {
   priceCache.clear();
@@ -133,7 +134,7 @@ async function searchExactAsset(query) {
 async function resolveCoinId(coinId) {
   const cacheKey = coinId.toLowerCase();
   const cached = resolutionCache.get(cacheKey);
-  if (cached && Date.now() - cached.storedAt < RESOLUTION_CACHE_TTL_MS) return cached.entry;
+  if (cached !== undefined) return cached;
 
   let entry = await searchExactAsset(coinId);
 
@@ -145,7 +146,7 @@ async function resolveCoinId(coinId) {
     }
   }
 
-  resolutionCache.set(cacheKey, { entry, storedAt: Date.now() });
+  resolutionCache.set(cacheKey, entry);
   return entry;
 }
 
@@ -156,7 +157,7 @@ async function resolveCoinId(coinId) {
 // coinGeckoApi.js — callers should treat that as "try another source".
 export async function getCoinPaprikaPrice(coinId) {
   const cached = priceCache.get(coinId);
-  if (cached && Date.now() - cached.storedAt < PRICE_CACHE_TTL_MS) return cached.value;
+  if (cached !== undefined) return cached;
 
   const entry = await resolveCoinId(coinId);
   if (!entry) throw new CoinPaprikaNotFoundError(`no CoinPaprika asset found for '${coinId}'`);
@@ -174,7 +175,7 @@ export async function getCoinPaprikaPrice(coinId) {
     change24hPct: typeof usd.percent_change_24h === 'number' ? usd.percent_change_24h : null,
     asOfUnix: ticker.last_updated ? Math.floor(new Date(ticker.last_updated).getTime() / 1000) : null,
   };
-  priceCache.set(coinId, { value, storedAt: Date.now() });
+  priceCache.set(coinId, value);
   return value;
 }
 

@@ -7,7 +7,9 @@ services:
     # --max-http-header-size: the router sends the whole question as a GET query
     # string. Node's 16 KB default answers HTTP 431 before Express runs, which
     # forfeits the question. Real traffic peaks near 3 KB today; 64 KB is headroom.
-    startCommand: node --use-system-ca --max-http-header-size=65536 src/index.js
+    # --max-old-space-size: V8 collects harder before the 512 MB container limit,
+    # leaving room for buffers and native memory.
+    startCommand: node --use-system-ca --max-old-space-size=384 --max-http-header-size=65536 src/index.js
     healthCheckPath: /health
     envVars:
       - key: PORT

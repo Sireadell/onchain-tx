@@ -3,6 +3,8 @@
 // feed, or a quoted passage in Wikisource. A model alone called a real ECB
 // headline fabricated because its date was recent.
 
+import { BoundedCache } from './boundedCache.js';
+
 const UA = 'TxLens-Miner/1.0 (public data research)';
 const getOnce = async (url, type) => {
   const res = await fetch(url, { signal: AbortSignal.timeout(3_500), headers: { 'user-agent': UA } });
@@ -11,16 +13,15 @@ const getOnce = async (url, type) => {
 };
 // One slow connection should not cost the fact, so a failed fetch is tried again.
 // Good replies are kept for an hour, since the same questions come round again.
-const kept = new Map();
+const kept = new BoundedCache('provenance', { ttlMs: 3_600_000 });
 async function get(url, type) {
   const old = kept.get(url);
-  if (old && Date.now() - old.at < 3_600_000) return old.body;
+  if (old !== undefined) return old;
   const body = await getOnce(url, type).catch((err) => {
     if (/HTTP 4\d\d/.test(err.message)) throw err;
     return getOnce(url, type);
   });
-  if (kept.size >= 100) kept.delete(kept.keys().next().value);
-  kept.set(url, { body, at: Date.now() });
+  kept.set(url, body);
   return body;
 }
 const plain = (s) => String(s ?? '').replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&#0?39;|&apos;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();

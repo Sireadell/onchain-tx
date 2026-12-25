@@ -7,6 +7,8 @@
 // figure at all, so this endpoint is deliberately explicit that a numeric
 // credit score is never invented here.
 
+import { BoundedCache } from './boundedCache.js';
+
 const GLEIF_URL = 'https://api.gleif.org/api/v1/lei-records';
 const REQUEST_TIMEOUT_MS = Number(process.env.ENTITY_REGISTRY_TIMEOUT_MS) || 8_000;
 const CACHE_TTL_MS = Number(process.env.ENTITY_REGISTRY_CACHE_TTL_MS) || 30 * 60_000;
@@ -28,34 +30,10 @@ export class EntityRegistryLookupError extends Error {
   }
 }
 
-class TtlCache {
-  constructor(maxEntries = MAX_CACHE_ENTRIES) {
-    this.maxEntries = maxEntries;
-    this.store = new Map();
-  }
-
-  get(key) {
-    const entry = this.store.get(key);
-    if (!entry) return undefined;
-    if (Date.now() > entry.expiresAt) {
-      this.store.delete(key);
-      return undefined;
-    }
-    return entry.value;
-  }
-
-  set(key, value, ttlMs) {
-    if (this.store.size >= this.maxEntries && !this.store.has(key)) {
-      this.store.delete(this.store.keys().next().value);
-    }
-    this.store.set(key, { value, expiresAt: Date.now() + ttlMs });
-  }
-}
-
-const lookupCache = new TtlCache();
+const lookupCache = new BoundedCache('entityRegistry');
 
 export function __clearEntityRegistryCacheForTesting() {
-  lookupCache.store.clear();
+  lookupCache.clear();
 }
 
 async function fetchWithTimeout(url) {

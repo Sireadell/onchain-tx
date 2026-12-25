@@ -4,6 +4,8 @@
 // known person or organisation is identity evidence that it is not a bot
 // farm; it says nothing about posting rate, which X does not publish.
 
+import { BoundedCache } from './boundedCache.js';
+
 const PROPS = { x: 'P2002', instagram: 'P2003', mastodon: 'P4033', bluesky: 'P12361', youtube: 'P11245' };
 
 export function readHandle(text) {
@@ -27,7 +29,7 @@ async function getJson(url, ms = 6000) {
 }
 
 const SPARQL = 'https://query.wikidata.org/sparql';
-const cache = new Map();
+const cache = new BoundedCache('accountIdentity');
 
 async function withRetry(fn) {
   try { return await fn(); } catch (err) {
@@ -54,7 +56,6 @@ export async function lookupAccount({ handle, platform }, fetchJson = getJson) {
   const out = id && name && name !== id
     ? { wikidata_id: id, name, description: row?.itemDescription?.value ?? null, source: `https://www.wikidata.org/wiki/${id}` }
     : null;
-  if (cache.size > 500) cache.delete(cache.keys().next().value);
   cache.set(key, out);
   return out;
 }

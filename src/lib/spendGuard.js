@@ -14,6 +14,7 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
+import { BoundedCache } from './boundedCache.js';
 
 const callerStore = new AsyncLocalStorage();
 
@@ -68,11 +69,12 @@ function capHit(message, caller, route) {
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
-const MAX_CACHE_ENTRIES = 500;
+const answers = new BoundedCache('spendGuard');
 
 let state;
 export function resetSpendGuard() {
-  state = { dayStart: Date.now(), dayUsd: 0, dayCalls: 0, kindCalls: { free: 0, tavily: 0 }, lifetimeUsd: 0, callers: new Map(), spenders: new Map(), cache: new Map(), inflight: new Map() };
+  state = { dayStart: Date.now(), dayUsd: 0, dayCalls: 0, kindCalls: { free: 0, tavily: 0 }, lifetimeUsd: 0, callers: new Map(), spenders: new Map(), inflight: new Map() };
+  answers.clear();
 }
 resetSpendGuard();
 
@@ -113,8 +115,8 @@ export async function guarded(key, fn, { searches = false, cache = true, kind = 
   const now = Date.now();
 
   if (cache && cfg.cacheMs > 0) {
-    const hit = state.cache.get(hash);
-    if (hit && hit.expires > now) return hit.value;
+    const hit = answers.get(hash);
+    if (hit !== undefined) return hit;
     const pending = state.inflight.get(hash);
     if (pending) return pending;
   }
@@ -144,8 +146,7 @@ export async function guarded(key, fn, { searches = false, cache = true, kind = 
         state.lifetimeUsd += actual - estimate;
       }
       if (cache && cfg.cacheMs > 0 && value) {
-        if (state.cache.size >= MAX_CACHE_ENTRIES) state.cache.delete(state.cache.keys().next().value);
-        state.cache.set(hash, { value, expires: Date.now() + cfg.cacheMs });
+        answers.set(hash, value, cfg.cacheMs);
       }
       return value;
     } catch (err) {
@@ -177,8 +178,7 @@ async function guardedFree(kind, hash, fn, cfg, now, cache) {
       const value = await fn();
       note(caller, `${route}[${kind}]`, 0);
       if (cache && cfg.cacheMs > 0 && value) {
-        if (state.cache.size >= MAX_CACHE_ENTRIES) state.cache.delete(state.cache.keys().next().value);
-        state.cache.set(hash, { value, expires: Date.now() + cfg.cacheMs });
+        answers.set(hash, value, cfg.cacheMs);
       }
       return value;
     } catch (err) {
@@ -204,6 +204,6 @@ export function spendStatus() {
     lifetime_usd_cap: cfg.lifetimeUsd,
     free_calls: state.kindCalls.free,
     tavily_calls: state.kindCalls.tavily,
-    cached: state.cache.size,
+    cached: answers.size,
   };
 }

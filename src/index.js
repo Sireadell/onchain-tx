@@ -3,7 +3,8 @@ import { getBlockNumber, withRpcBudget } from './lib/ankrRpc.js';
 import { CHAINS } from './lib/chains.js';
 import { prefetchSdnList } from './lib/sanctionsScreening.js';
 import { prewarmMacroCache } from './lib/macroData.js';
-import { prewarmProtocolTvl } from './lib/defiLlamaApi.js';
+import { prewarmProtocolTvl, prewarmTvlFigures, PREWARM_BODY_INTERVAL_MS } from './lib/defiLlamaApi.js';
+import { logMemory } from './lib/memoryLog.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -55,9 +56,15 @@ if (results.every((r) => !r.ok)) {
 // cost instead; this just moves the wait to a moment nobody is grading.
 prefetchSdnList();
 prewarmMacroCache().catch(() => {});
-prewarmProtocolTvl().catch(() => {});
-setInterval(() => prewarmProtocolTvl().catch(() => {}), 9 * 60 * 1000).unref();
-setInterval(() => prewarmMacroCache().catch(() => {}), 5 * 60 * 60 * 1000).unref();
+// The memory line after each cycle and every 10 minutes is what explains the
+// next restart, if there is one.
+const prewarmFigures = () => prewarmTvlFigures().catch(() => {}).then(() => logMemory('after figures prewarm'));
+const prewarmBodies = () => prewarmProtocolTvl().catch(() => {}).then(() => logMemory('after protocol prewarm'));
+prewarmFigures().then(prewarmBodies);
+setInterval(prewarmFigures, 9 * 60 * 1000).unref();
+setInterval(prewarmBodies, PREWARM_BODY_INTERVAL_MS).unref();
+setInterval(() => logMemory('periodic'), 10 * 60 * 1000).unref();
+setInterval(() => prewarmMacroCache().catch(() => {}).then(() => logMemory('after macro prewarm')), 5 * 60 * 60 * 1000).unref();
 
 buildApp().listen(PORT, () => {
   const okChains = results.filter((r) => r.ok).map((r) => r.slug);

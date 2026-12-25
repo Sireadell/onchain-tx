@@ -20,6 +20,8 @@
 // answer cached by id so a repeat question never spends a request. A
 // rate limit on one source is never a failure while the other can answer.
 
+import { BoundedCache } from './boundedCache.js';
+
 const NVD_URL = 'https://services.nvd.nist.gov/rest/json/cves/2.0';
 const CIRCL_URL = 'https://cve.circl.lu/api/cve';
 export const CIRCL_ATTRIBUTION = 'CVE data from CIRCL (cve.circl.lu) and the CVE Program, CC BY 4.0.';
@@ -61,36 +63,12 @@ class CveSourceError extends Error {
 
 // Same shape as weatherForecast.js's TtlCache, kept local so this module
 // has no dependency on the weather code.
-class TtlCache {
-  constructor(maxEntries = MAX_CACHE_ENTRIES) {
-    this.maxEntries = maxEntries;
-    this.store = new Map();
-  }
-
-  get(key) {
-    const entry = this.store.get(key);
-    if (!entry) return undefined;
-    if (Date.now() > entry.expiresAt) {
-      this.store.delete(key);
-      return undefined;
-    }
-    return entry.value;
-  }
-
-  set(key, value, ttlMs) {
-    if (this.store.size >= this.maxEntries && !this.store.has(key)) {
-      this.store.delete(this.store.keys().next().value);
-    }
-    this.store.set(key, { value, expiresAt: Date.now() + ttlMs });
-  }
-}
-
-const recordCache = new TtlCache();
-const keywordCache = new TtlCache();
+const recordCache = new BoundedCache('cveRecord');
+const keywordCache = new BoundedCache('cveKeyword');
 
 export function __clearCveCacheForTesting() {
-  recordCache.store.clear();
-  keywordCache.store.clear();
+  recordCache.clear();
+  keywordCache.clear();
 }
 
 export function isCveId(text) {
