@@ -3,8 +3,9 @@
 //
 //   node --expose-gc scripts/memory-check.js
 //
-// The payloads are synthetic, sized like the real ones (a /protocol response
-// is about 11 MB), so compare runs with each other, not with Render's figures.
+// The payloads are synthetic (real /protocol responses run from 1 to 39 MB;
+// the stub is near the top of that), so compare runs with each other, not with
+// Render's figures.
 
 process.env.ANKR_API_KEY ||= 'memory-check';
 process.env.ANKR_RATE_LIMIT_PER_MIN = '1000000';
@@ -21,12 +22,13 @@ const json = (v) => new Response(JSON.stringify(v), { headers: { 'content-type':
 const days = Array.from({ length: 1500 }, (_, i) => 1_600_000_000 + i * 86_400);
 const series = days.map((date, i) => ({ date, totalLiquidityUSD: 1e9 + i * 12_345.6789 }));
 const chainNames = ['Ethereum', ...Array.from({ length: 39 }, (_, i) => `Chain${i}`)];
+// Most of a large body is per-token history, which is what made it costly.
+const tokenHistory = days.slice(-500).map((date) => ({ date, tokens: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`TOK${i}`, date / (i + 3)])) }));
 const protocolBody = JSON.stringify({
   name: 'Protocol', symbol: 'P', category: 'Lending', url: 'https://example.org',
   currentChainTvls: Object.fromEntries(chainNames.map((c, i) => [c, 1e8 + i])),
-  chainTvls: Object.fromEntries(chainNames.map((c) => [c, { tvl: series.slice(-1300) }])),
+  chainTvls: Object.fromEntries(chainNames.map((c) => [c, { tvl: series.slice(-1300), tokens: tokenHistory, tokensInUsd: tokenHistory }])),
   tvl: series,
-  tokens: days.slice(-900).map((date) => ({ date, tokens: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`TOK${i}`, date / (i + 3)])) })),
 });
 const protocolList = JSON.stringify(Array.from({ length: 6000 }, (_, i) => ({
   id: String(i), name: `Protocol ${i}`, slug: `protocol-${i}`, tvl: i * 1000, chains: chainNames.slice(0, 6),
@@ -136,7 +138,7 @@ shared?.sweepCaches();
 const later = heap();
 
 console.log = quiet;
-console.log(`requests: ${requests}`);
+console.log(`requests: ${requests}, stub /protocol body: ${mb(protocolBody.length)}`);
 for (const [kind, message] of Object.entries(failed)) console.log(`failed (${kind}): ${message}`);
 console.log(`heapUsed before:          ${mb(before)}`);
 console.log(`heapUsed after requests:  ${mb(after)}`);

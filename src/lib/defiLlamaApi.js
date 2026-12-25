@@ -8,6 +8,7 @@
 
 import { checkBudget } from './ankrRpc.js';
 import { BoundedCache } from './boundedCache.js';
+import { textWithoutArrays } from './pruneJson.js';
 
 const DEFILLAMA_CALL_TIMEOUT_MS = Number(process.env.DEFILLAMA_CALL_TIMEOUT_MS) || 8_000;
 const RETRY_DELAYS_MS = [1_000, 2_000, 4_000];
@@ -24,6 +25,8 @@ const protocolCache = new BoundedCache('defiTvl', { ttlMs: PROTOCOL_CACHE_TTL_MS
 // kept, and the common ones are refreshed in the background.
 const protocolBodyCache = new BoundedCache('defiProtocolBody', { ttlMs: PROTOCOL_BODY_CACHE_TTL_MS });
 const protocolBodyLoads = new Map(); // slug -> download in progress
+// Per-token history: about half of a large body, and nothing here reads it.
+const UNREAD_ARRAYS = ['tokens', 'tokensInUsd'];
 let chainListCache = null;
 let protocolListCache = null;
 const PRICE_CACHE_TTL_MS = Number(process.env.DEFILLAMA_PRICE_CACHE_TTL_MS) || 15_000;
@@ -286,7 +289,9 @@ async function downloadProtocolBody(rawSlug, slug) {
   if (res.status !== 200) {
     throw new ProtocolNotFoundError(`no DefiLlama protocol found for slug '${rawSlug}'`);
   }
-  const body = await res.json();
+  const body = typeof res.arrayBuffer === 'function'
+    ? JSON.parse(textWithoutArrays(Buffer.from(await res.arrayBuffer()), UNREAD_ARRAYS))
+    : await res.json();
   const history = {};
   for (const [name, data] of Object.entries(body?.chainTvls ?? {})) {
     if (Array.isArray(data?.tvl)) history[name.toLowerCase()] = data.tvl.slice(-10);
