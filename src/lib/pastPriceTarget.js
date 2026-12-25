@@ -1,6 +1,8 @@
 // "Will <coin> reach $X before <date>?" asked after that date is a settled
 // fact: daily highs answer it, so it must not be treated as a forecast.
 
+import { leadingDate } from './dates.js';
+
 const BINANCE_BASE = process.env.BINANCE_DATA_BASE || 'https://data-api.binance.vision/api/v3';
 const COINBASE_BASE = process.env.COINBASE_EXCHANGE_BASE || 'https://api.exchange.coinbase.com';
 const DAY = 86_400_000;
@@ -16,15 +18,18 @@ export function parsePriceTarget(text, now = Date.now()) {
   const asset = ASSETS.find((a) => a.re.test(q));
   if (!asset || !/\b(reach|hit|exceed|surpass|cross|break|top|trade above|go above|rise above)(es|ed|s)?\b/i.test(q)) return null;
   const money = q.match(/\$\s?(\d[\d,]*(?:\.\d+)?)\s?(k\b|thousand\b|million\b|m\b)?/i);
-  const when = q.match(/\b(before|by)\s+(\d{4}-\d{2}-\d{2}|[A-Z][a-z]+\.? \d{1,2},? \d{4})/i);
+  const when = [...q.matchAll(/\b(before|by)\s+/gi)]
+    .map((m) => ({ word: m[1].toLowerCase(), at: m.index + m[0].length }))
+    .map((w) => ({ ...w, date: leadingDate(q.slice(w.at)) }))
+    .find((w) => w.date);
   if (!money || !when) return null;
   const unit = (money[2] || '').toLowerCase();
   const target = Number(money[1].replace(/,/g, '')) * (unit === 'k' || unit === 'thousand' ? 1e3 : unit ? 1e6 : 1);
-  let end = Date.parse(/^\d/.test(when[2]) ? `${when[2]}T00:00:00Z` : `${when[2].replace('.', '')} 00:00:00 UTC`);
+  let end = Date.UTC(when.date.y, when.date.m - 1, when.date.d);
   if (!Number.isFinite(end) || !(target > 0)) return null;
-  if (when[1].toLowerCase() === 'by') end += DAY;
+  if (when.word === 'by') end += DAY;
   // Only a deadline already passed is settled.
-  return end <= now ? { asset, target, end, deadline: when[2] } : null;
+  return end <= now ? { asset, target, end, deadline: q.slice(when.at + when.date.index, when.at + when.date.end) } : null;
 }
 
 async function getRows(url, fetchImpl) {

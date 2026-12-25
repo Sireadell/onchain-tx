@@ -6,6 +6,8 @@
 // counted as downtime, and maintenance and "none" are ignored.
 // This is an estimate from published incidents, and the reply says so.
 
+import { findDates } from './dates.js';
+
 const PROVIDERS = [
   { name: 'GitHub', host: 'www.githubstatus.com', match: /\bgit\s?hub\b/i,
     components: ['Git Operations', 'API Requests', 'Webhooks', 'Issues', 'Pull Requests', 'Actions', 'Packages', 'Pages', 'Codespaces', 'Copilot'] },
@@ -56,6 +58,12 @@ export function readPeriod(text, now = Date.now()) {
   if (m) {
     const start = utc(+m[1], +m[2] - 1, +m[3]); const end = utc(+m[4], +m[5] - 1, +m[6]) + DAY;
     return { start, end, label: `${m[1]}-${m[2]}-${m[3]} to ${m[4]}-${m[5]}-${m[6]}` };
+  }
+  // Two full dates in any style are the start and end of the window.
+  const named = findDates(t);
+  if (named.length === 2 && /^\s*(?:to|through|until|and|-|–)\s*(?:the\s+)?$/.test(t.slice(named[0].end, named[1].index))) {
+    const [a, b] = named.map((f) => utc(f.y, f.m - 1, f.d)).sort((x, y) => x - y);
+    return { start: a, end: b + DAY, label: `${day(a)} to ${day(b)}` };
   }
   const mn = MONTHS.join('|');
   m = t.match(new RegExp(`\\b(${mn})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\s*(?:to|through|-)\\s*(?:(${mn})\\s+)?(\\d{1,2})(?:st|nd|rd|th)?,?\\s*(20\\d\\d)`));

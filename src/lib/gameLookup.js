@@ -6,6 +6,7 @@
 // ("the 2023 Super Bowl", "2022 FIFA World Cup final", "2023 World Series
 // Game 7"), or one team on its own. Says plainly when no such game exists.
 
+import { firstDate } from './dates.js';
 import { ESPN_LEAGUES, ESPN_BASE, leagueTeams, getJson, normName, scoresFor } from './espnScores.js';
 import { openLigaMatchId, resolveOpenLigaCondition } from './openLigaDb.js';
 
@@ -15,23 +16,7 @@ const pad = (n) => String(n).padStart(2, '0');
 // ---- reading the question ------------------------------------------------
 
 export function parseDate(text) {
-  const t = String(text ?? '');
-  let m = /\b(20\d{2}|19\d{2})-(\d{2})-(\d{2})\b/.exec(t);
-  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-  m = /\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+)?(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\.?,?\s+(\d{4})\b/i.exec(t);
-  if (m) return fromParts(m[3], m[2], m[1]);
-  m = /\b(january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(\d{4})\b/i.exec(t);
-  if (m) return fromParts(m[3], m[1], m[2]);
-  m = /\b(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/.exec(t);
-  if (m) return `${m[3]}-${pad(m[1])}-${pad(m[2])}`;
-  return null;
-}
-
-function fromParts(year, monthWord, day) {
-  const key = String(monthWord).toLowerCase().slice(0, 3);
-  const idx = MONTHS.findIndex((x) => x.startsWith(key));
-  if (idx < 0) return null;
-  return `${year}-${pad(idx + 1)}-${pad(day)}`;
+  return firstDate(text);
 }
 
 const ROMAN = { I: 1, V: 5, X: 10, L: 50, C: 100 };

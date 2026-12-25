@@ -14,6 +14,8 @@
 // be read, returns null and the caller keeps its existing current-price
 // behaviour, so this can only ever add answers, never replace a working one.
 
+import { firstDate } from './dates.js';
+
 const DATE_KEYS = [
   'date', 'as_of', 'as_of_date', 'asof', 'on', 'on_date', 'day',
   'historical_date', 'price_date', 'timestamp', 'time',
@@ -41,6 +43,10 @@ function parseValue(raw) {
     const date = new Date(`${text}T00:00:00Z`);
     return Number.isNaN(date.getTime()) ? null : date;
   }
+
+  // A written day with no clock time means that calendar day everywhere.
+  const written = /\dT\d|\d:\d\d/.test(text) ? null : firstDate(text);
+  if (written) return new Date(`${written}T00:00:00Z`);
 
   // Full ISO instants ("2023-01-01T00:00:00Z") and the common written
   // forms ("January 1, 2023", "1 Jan 2023") both parse here. Anything

@@ -1,18 +1,19 @@
 // Questions about the text of a US National Weather Service bulletin, answered
 // from the service's own alert feed. The feed keeps about a week of alerts.
 
+import { findDates } from './dates.js';
+
 const BASE = 'https://api.weather.gov/alerts';
-const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const ZONES = { EST: 5, EDT: 4, CST: 6, CDT: 5, MST: 7, MDT: 6, PST: 8, PDT: 7, AKST: 9, AKDT: 8, HST: 10, UTC: 0, GMT: 0 };
 const EVENT_RE = /\b((?:[A-Z][a-z]+ ){1,3}(?:Warning|Watch|Advisory|Statement))\b/;
 
 // "December 12, 2026 at 8:50 PM MST" or "6:20 PM EST on December 15, 2026".
 export function issuedAt(text) {
-  const day = new RegExp(`\\b(${MONTHS.join('|')})\\s+(\\d{1,2}),?\\s+(20\\d\\d)`, 'i').exec(text);
+  const day = findDates(text)[0];
   const clock = /\b(\d{1,2}):(\d\d)\s*([AP])M\s+([A-Z]{3,4})\b/i.exec(text);
   if (!day || !clock || ZONES[clock[4].toUpperCase()] === undefined) return null;
   const hour = (Number(clock[1]) % 12) + (/p/i.test(clock[3]) ? 12 : 0) + ZONES[clock[4].toUpperCase()];
-  return Date.UTC(Number(day[3]), MONTHS.indexOf(day[1].toLowerCase()), Number(day[2]), hour, Number(clock[2]));
+  return Date.UTC(day.y, day.m - 1, day.d, hour, Number(clock[2]));
 }
 
 async function get(url) {

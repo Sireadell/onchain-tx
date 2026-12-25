@@ -12,6 +12,7 @@
 //   Circle's public stablecoin supply API.
 // - CoinGecko for USTC supply and price (USTC has no reserves to read).
 
+import { firstDate } from './dates.js';
 import { ethCall, getBlockNumber, withRpcBudget } from './ankrRpc.js';
 
 const UA = { 'user-agent': 'txlens-miner/1.0' };
@@ -60,10 +61,8 @@ export const asksEthereum = (text) => /\bethereum\b|\beth\s+mainnet\b|\berc-?20\
 // so the answer can say plainly that the latest report is what was read.
 export function askedReportDate(text, today = new Date()) {
   const t = String(text || '');
-  const iso = t.match(/\b(20\d\d-\d\d-\d\d)\b/);
-  if (iso) return iso[1];
-  const month = t.match(/\b((?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d{1,2},?\s+20\d\d)\b/i);
-  if (month) return month[1];
+  const day = firstDate(t);
+  if (day) return day;
   const year = t.match(/\b(20\d\d)\b/);
   if (year && Number(year[1]) < today.getUTCFullYear()) return year[1];
   return null;

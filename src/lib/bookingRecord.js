@@ -2,15 +2,17 @@
 // its start and length, or a stated status such as "Waitlisted, no seat
 // confirmed". Returns null when the question carries no record.
 
-const MONTHS = 'jan feb mar apr may jun jul aug sep oct nov dec'.split(' ');
+// The first date in the text that has a clock time after it, as UTC.
+import { findDates, leadingDate } from './dates.js';
 
+const CLOCK = /^(?:[T\s,]+|\s+at\s+)(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?/;
 export function parseUtc(text) {
   const t = String(text ?? '');
-  let m = /(\d{4})-(\d{2})-(\d{2})[T\s,]+(\d{1,2}):(\d{2})/.exec(t);
-  if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
-  m = /(\d{1,2})\s+([A-Za-z]{3})[a-z]*\.?\s+(\d{4})[,\s]+(\d{1,2}):(\d{2})/.exec(t);
-  const mon = m ? MONTHS.indexOf(m[2].toLowerCase()) : -1;
-  return m && mon >= 0 ? Date.UTC(+m[3], mon, +m[1], +m[4], +m[5]) : null;
+  for (const f of findDates(t)) {
+    const m = CLOCK.exec(t.slice(f.end, f.end + 40));
+    if (m) return Date.UTC(f.y, f.m - 1, f.d, +m[1], +m[2]);
+  }
+  return null;
 }
 
 const show = (ms) => `${new Date(ms).toISOString().slice(0, 16).replace('T', ' ')} UTC`;
@@ -43,13 +45,21 @@ export function holdFromRecord(text) {
   };
 }
 
-const STAMP = String.raw`(\d{4}-\d{2}-\d{2}[T ,]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?|\d{1,2}\s+[A-Za-z]{3,9}\.?\s+\d{4},?\s+\d{1,2}:\d{2})\s*(?:[(\[]\s*)?(Z\b|[+-]\d{2}:?\d{2}|[A-Z]{2,5}\b)?`;
+const ZONE = /^\s*(?:[(\[]\s*)?(Z\b|[+-]\d{2}:?\d{2}|[A-Za-z]{2,5}\b)/;
 // A time stated right after a label. Zones other than UTC are not converted.
 const stamped = (t, label) => {
-  const m = new RegExp(`(?:${label})(?:\\s+is)?[\\s:=\`"'*]*${STAMP}`, 'i').exec(t);
-  // A lowercase word after the time ("and", "then") is not a zone.
-  if (!m || (m[2] && m[2] === m[2].toUpperCase() && !/^(?:Z|UTC|GMT|[+-]00:?00)$/.test(m[2]))) return null;
-  return parseUtc(m[1]);
+  const lead = new RegExp(`(?:${label})(?:\\s+is)?`, 'gi');
+  for (const l of t.matchAll(lead)) {
+    const rest = t.slice(l.index + l[0].length, l.index + l[0].length + 90);
+    const day = leadingDate(rest);
+    const clock = day && CLOCK.exec(rest.slice(day.end));
+    if (!clock) continue;
+    const zone = ZONE.exec(rest.slice(day.end + clock[0].length))?.[1];
+    // A lowercase word after the time ("and", "then") is not a zone.
+    if (zone && zone === zone.toUpperCase() && !/^(?:Z|UTC|GMT|[+-]00:?00)$/.test(zone)) return null;
+    return Date.UTC(day.y, day.m - 1, day.d, +clock[1], +clock[2]);
+  }
+  return null;
 };
 const unit = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const gap = (ms) => {

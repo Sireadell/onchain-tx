@@ -3,6 +3,7 @@
 // supply (DefiLlama), DEX liquidity (DexScreener), live URL health, post
 // search (web search restricted to x.com) and text embeddings (computed here).
 
+import { firstDate } from '../lib/dates.js';
 import { modelAnswer } from '../lib/bestEffort.js';
 import { hasGemini, nextGeminiKey } from '../lib/llmProviders.js';
 import { Router } from 'express';
@@ -86,12 +87,7 @@ const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 
 // the current reading.
 export function pastDateFromText(text, today = new Date()) {
   const t = String(text ?? '');
-  let m = /\b(20\d{2})-(\d{2})-(\d{2})\b/.exec(t);
-  let date = m ? `${m[1]}-${m[2]}-${m[3]}` : null;
-  if (!date) {
-    m = new RegExp(`\\b(${MONTHS.join('|')})\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(20\\d{2})\\b`, 'i').exec(t);
-    if (m) date = `${m[3]}-${String(MONTHS.indexOf(m[1].toLowerCase()) + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`;
-  }
+  let date = firstDate(t);
   if (!date && /\byesterday\b/i.test(t)) date = new Date(today.getTime() - 86_400_000).toISOString().slice(0, 10);
   if (!date) return null;
   return date < today.toISOString().slice(0, 10) ? date : null;

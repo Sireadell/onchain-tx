@@ -3,6 +3,8 @@
 // federal funds rate and prime (New York Fed), SONIA (Bank of England) and
 // US Treasury average interest rates (Fiscal Data).
 
+import { firstDate } from './dates.js';
+
 const TIMEOUT_MS = 8_000;
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const DAY_MS = 86_400_000;
@@ -20,12 +22,7 @@ const MONTH_NAME = '(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*';
 // The date a question names, "2026-03-12", "7 October 2026" or
 // "December 17, 2025". Null when it names none.
 export function namedDate(text) {
-  let m = /\b(20\d\d-\d\d-\d\d)\b/.exec(text);
-  if (m) return m[1];
-  m = new RegExp(`\\b(\\d{1,2})\\s+${MONTH_NAME}\\s+(20\\d\\d)\\b`, 'i').exec(text);
-  if (m) return `${m[3]}-${monthNumber(m[2])}-${m[1].padStart(2, '0')}`;
-  m = new RegExp(`\\b${MONTH_NAME}\\s+(\\d{1,2}),?\\s+(20\\d\\d)\\b`, 'i').exec(text);
-  return m ? `${m[3]}-${monthNumber(m[1])}-${m[2].padStart(2, '0')}` : null;
+  return firstDate(text);
 }
 
 export function benchmarkAsked(text) {

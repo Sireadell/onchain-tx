@@ -12,6 +12,8 @@
 // storm, temperature) so the answer can lead with the thing that was
 // actually asked instead of a generic range.
 
+import { findDates } from './dates.js';
+
 const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
 
 // Time and question vocabulary that is never part of a place name. Stripped
@@ -92,10 +94,14 @@ export function parseCalendarDate(text, now = new Date()) {
   let year;
   if (match) {
     [, monthName, dayOfMonth, year] = match;
-  } else {
-    match = text.match(DAY_MONTH_RE);
-    if (!match) return null;
+  } else if ((match = text.match(DAY_MONTH_RE))) {
     [, dayOfMonth, monthName, year] = match;
+  } else {
+    // Numeric and hyphenated styles, "2027-04-07" or "07.04.2027".
+    const full = findDates(text)[0];
+    if (!full) return null;
+    match = { index: full.index };
+    [monthName, dayOfMonth, year] = [MONTH_NAMES[full.m - 1], full.d, full.y];
   }
 
   const month = MONTH_INDEX.get(monthName.toLowerCase());

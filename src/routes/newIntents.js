@@ -4,6 +4,7 @@
 // so an answer never claims to have inspected media or live systems it cannot
 // reach.
 
+import { findDates } from '../lib/dates.js';
 import { barcodeAnswer } from '../lib/barcode.js';
 import { Router } from 'express';
 import { lookupGithubCi } from '../lib/githubChecks.js';
@@ -238,12 +239,7 @@ const travelDisruptionJudge = judge({
 export function notAboutNow(text, now = new Date()) {
   const t = String(text ?? '');
   const today = now.toISOString().slice(0, 10);
-  const months = 'jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec';
-  const days = [
-    ...(t.match(/\b20\d\d-\d\d-\d\d\b/g) ?? []),
-    ...[...t.matchAll(new RegExp(`\\b(\\d{1,2})\\s+(${months})[a-z]*\\.?,?\\s+(20\\d\\d)\\b`, 'gi'))].map((m) => [m[1], m[2], m[3]]),
-    ...[...t.matchAll(new RegExp(`\\b(${months})[a-z]*\\.?\\s+(\\d{1,2}),?\\s+(20\\d\\d)\\b`, 'gi'))].map((m) => [m[2], m[1], m[3]]),
-  ].map((d) => (typeof d === 'string' ? d : `${d[2]}-${String(months.split('|').indexOf(d[1].toLowerCase()) + 1).padStart(2, '0')}-${d[0].padStart(2, '0')}`));
+  const days = findDates(t).map((f) => f.iso);
   return days.some((d) => d !== today) || /\b(?:scenario|hypothetical|suppose)\b/i.test(t);
 }
 

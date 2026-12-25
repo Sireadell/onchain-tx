@@ -5,6 +5,7 @@
 // latest NASA GIBS true-colour image for the point, with a tile link.
 // Coordinates come from lat/lon params or "12.3, -45.6" written in the text.
 
+import { findDates } from '../lib/dates.js';
 import { Router } from 'express';
 import { firstUsableValue, freeTextParam } from '../lib/entityExtract.js';
 import { respondUnusableInput } from '../lib/unusableInput.js';
@@ -131,19 +132,11 @@ async function cachedModis(key, fn) {
 
 const SENSOR_RE = /\b(Sentinel-?\d[A-C]?|Landsat\s*\d+|Planet(?: Labs)?|Maxar|WorldView-?\d|SPOT\s*\d)\b/i;
 const EVENT_RE = /\b(?:flood|flooding|wildfire|fire|storm|cyclone|hurricane|typhoon|volcan|eruption|landslide|severe weather|drought|dust)\w*/i;
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 
 // Dates named in the question, in order: "October 26, 2023", "January 1st,
 // 2024", "January 2023", "2025-09-26".
 export function datesIn(text) {
-  const t = String(text ?? '');
-  const out = [];
-  const re = /\b(20\d{2})-(\d{2})-(\d{2})\b|\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(?:(\d{1,2})(?:st|nd|rd|th)?,?\s+)?(20\d{2})\b/gi;
-  for (const m of t.matchAll(re)) {
-    const d = m[1] ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : Date.UTC(+m[6], MONTHS.indexOf(m[4].toLowerCase().slice(0, 3)), m[5] ? +m[5] : 1);
-    out.push({ at: d, index: m.index });
-  }
-  return out;
+  return findDates(text, { monthOnly: true }).map((f) => ({ at: Date.UTC(f.y, f.m - 1, f.d ?? 1), index: f.index }));
 }
 
 // Which scene to read and what to compare it with.

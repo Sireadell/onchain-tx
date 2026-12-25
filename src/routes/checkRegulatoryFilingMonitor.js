@@ -12,6 +12,7 @@
 // or the Federal Register has nothing; otherwise the answer is the Federal
 // Register one, with the SEC filings added as data.
 
+import { findDates, leadingDate } from '../lib/dates.js';
 import { Router } from 'express';
 import {
   searchRegulatoryFilings, RegulatoryUpstreamError, RegulatoryLookupError,
@@ -151,16 +152,17 @@ async function answerCount(res, company, count, rawInput) {
 // name quarters by their own fiscal year (Apple's Q3 2023 ended 1 July 2023),
 // so the quarter of each 10-Q is worked out from the fiscal year end in the
 // company's SEC record, and the filing for that quarter is the answer.
-const MONTH_NAMES = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+// The date written right after "quarter ended" or "year ended".
+function periodEndAfter(text, lead) {
+  const m = lead.exec(text);
+  return m ? leadingDate(text.slice(m.index + m[0].length))?.iso ?? null : null;
+}
 
 export function parseQuarterQuestion(text) {
   const t = String(text ?? '');
   if (!/\b10-?q\b|quarterly (report|filing)/i.test(t)) return null;
-  const end = t.match(new RegExp(`quarter\\s+end(?:ing|ed)\\s+(?:on\\s+)?(${MONTH_NAMES.join('|')})\\s+(\\d{1,2}),?\\s+((?:19|20)\\d{2})`, 'i'));
-  if (end) {
-    const d = Date.UTC(Number(end[3]), MONTH_NAMES.indexOf(end[1].toLowerCase()), Number(end[2]));
-    return { periodEnd: new Date(d).toISOString().slice(0, 10) };
-  }
+  const end = periodEndAfter(t, /quarter\s+end(?:ing|ed)\s+(?:on\s+)?/i);
+  if (end) return { periodEnd: end };
   const target = resolveTarget(t);
   if (target?.quarter) return { year: target.year, quarter: target.quarter };
   if (/\b(latest|most recent|newest)\b/i.test(t)) return { latest: true };
@@ -172,8 +174,8 @@ export function parseQuarterQuestion(text) {
 export function parseAnnualQuestion(text) {
   const t = String(text ?? '');
   if (!/\b10-?k\b|annual report/i.test(t)) return null;
-  const end = t.match(new RegExp(`(?:fiscal\\s+)?year\\s+end(?:ing|ed)\\s+(?:on\\s+)?(${MONTH_NAMES.join('|')})\\s+(\\d{1,2}),?\\s+((?:19|20)\\d{2})`, 'i'));
-  if (end) return { periodEnd: new Date(Date.UTC(Number(end[3]), MONTH_NAMES.indexOf(end[1].toLowerCase()), Number(end[2]))).toISOString().slice(0, 10) };
+  const end = periodEndAfter(t, /year\s+end(?:ing|ed)\s+(?:on\s+)?/i);
+  if (end) return { periodEnd: end };
   const fy = t.match(/\b(?:fiscal(?:\s+year)?|FY)\s*((?:19|20)\d{2})\b/i) ?? t.match(/\b((?:19|20)\d{2})\s+(?:10-?k|annual report)\b/i);
   return fy ? { year: Number(fy[1]) } : null;
 }
@@ -321,16 +323,10 @@ const ITEM_NAMES = {
   '9.01': 'Financial Statements and Exhibits',
 };
 
-const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
-
 // The one calendar date a filing question names, as YYYY-MM-DD. Two different
 // dates describe a range, which the general path handles.
 export function filingDateFromText(text) {
-  const found = new Set(String(text).match(/\b20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])\b/g) ?? []);
-  for (const m of String(text).matchAll(/\b([a-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})\b/gi)) {
-    const month = MONTHS.findIndex((name) => name.startsWith(m[1].toLowerCase()));
-    if (month >= 0) found.add(`${m[3]}-${String(month + 1).padStart(2, '0')}-${m[2].padStart(2, '0')}`);
-  }
+  const found = new Set(findDates(text).map((f) => f.iso));
   return found.size === 1 ? [...found][0] : null;
 }
 

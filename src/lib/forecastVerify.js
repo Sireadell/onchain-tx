@@ -14,6 +14,8 @@
 // Open-Meteo ERA5 archive otherwise, the reanalysis the scorer's own questions
 // quote as the reference.
 
+import { findDates } from './dates.js';
+
 const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
 const MONTH_RE = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\\.?';
 
@@ -25,16 +27,7 @@ const pad = (n) => String(n).padStart(2, '0');
 
 // Every calendar date in the text, in YYYY-MM-DD form.
 export function datesIn(text) {
-  const out = [];
-  const s = String(text ?? '');
-  for (const m of s.matchAll(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/g)) out.push(`${m[1]}-${pad(m[2])}-${pad(m[3])}`);
-  for (const m of s.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH_RE},?\\s+(\\d{4})\\b`, 'gi'))) {
-    out.push(`${m[3]}-${pad(monthIndex(m[2]) + 1)}-${pad(m[1])}`);
-  }
-  for (const m of s.matchAll(new RegExp(`\\b${MONTH_RE}\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, 'gi'))) {
-    out.push(`${m[3]}-${pad(monthIndex(m[1]) + 1)}-${pad(m[2])}`);
-  }
-  return out.filter((d) => !Number.isNaN(new Date(`${d}T00:00:00Z`).getTime()));
+  return findDates(text).map((f) => f.iso);
 }
 
 // The day being verified: the latest date named. A forecast is always for the

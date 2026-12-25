@@ -4,7 +4,7 @@
 // Returns the start of the hour asked about as a UTC Date, or null when the
 // question names no time (callers then use "now").
 
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+import { firstDate } from './dates.js';
 
 const ZONES = [
   { re: /\b(utc|gmt|z)\b/i, tz: 'UTC' },
@@ -47,14 +47,11 @@ function localYmd(now, tz) {
 }
 
 function findDate(text, now, tz = 'UTC') {
-  let m = text.match(/\b(20\d{2})-(\d{2})-(\d{2})/);
-  if (m) return { y: +m[1], m: +m[2] - 1, d: +m[3] };
-  m = text.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})/i);
-  if (m) return { y: +m[3], m: MONTHS.indexOf(m[1].toLowerCase()), d: +m[2] };
-  m = text.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?,?\s+(20\d{2})/i);
-  if (m) return { y: +m[3], m: MONTHS.indexOf(m[2].toLowerCase()), d: +m[1] };
-  m = text.match(/\b(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/);
-  if (m) return { y: +m[3], m: +m[1] - 1, d: +m[2] };
+  const found = firstDate(text);
+  if (found) {
+    const [y, m, d] = found.split('-').map(Number);
+    return { y, m: m - 1, d };
+  }
   const base = localYmd(now, tz);
   if (/\byesterday\b/i.test(text)) base.setUTCDate(base.getUTCDate() - 1);
   else if (/\btomorrow\b/i.test(text)) base.setUTCDate(base.getUTCDate() + 1);

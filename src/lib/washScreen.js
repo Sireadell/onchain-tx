@@ -5,6 +5,7 @@
 //  2. a token and day the study covers, read from our stored copy of its
 //     per-maker daily volumes (src/data/memeWashSnapshot.json).
 // A question with neither returns null and goes to the general judge.
+import { firstDate } from './dates.js';
 import { readFileSync } from 'node:fs';
 
 const SOURCE = 'the zero-risk-position screen of Mongardini and Mei (Zenodo record 17830944)';
@@ -20,20 +21,10 @@ function loadSnapshot() {
   return snapshot;
 }
 
-const MONTHS = {
-  jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12,
-};
 const pad = (n) => String(n).padStart(2, '0');
 
 export function parseDay(text) {
-  const t = String(text);
-  let m = t.match(/\b(20\d{2})-(\d{2})-(\d{2})\b/);
-  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
-  m = t.match(/\b([A-Za-z]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?\s+(20\d{2})\b/);
-  if (m && MONTHS[m[1].slice(0, 3).toLowerCase()]) return `${m[3]}-${pad(MONTHS[m[1].slice(0, 3).toLowerCase()])}-${pad(m[2])}`;
-  m = t.match(/\b(\d{1,2})(?:st|nd|rd|th)?\s+([A-Za-z]{3,9})\.?,?\s+(20\d{2})\b/);
-  if (m && MONTHS[m[2].slice(0, 3).toLowerCase()]) return `${m[3]}-${pad(MONTHS[m[2].slice(0, 3).toLowerCase()])}-${pad(m[1])}`;
-  return null;
+  return firstDate(text);
 }
 
 export function parseChain(text) {
