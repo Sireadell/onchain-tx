@@ -28,6 +28,7 @@
 //    WEB_SEARCH, so its upstream can match that miner's evidence but not
 //    beat it on data, only on wording.
 
+import { noteKey } from './keyHealth.js';
 import { guarded, SpendCapError } from './spendGuard.js';
 import { consensusSearch, consensusConfigured } from './consensus.js';
 import { providerDisabled, disableProvider } from './llmProviders.js';
@@ -225,7 +226,12 @@ async function postTavily(body, signal) {
   // When every key is resting, try them all again rather than give up.
   for (const key of live.length ? live : keys) {
     res = await postJson(TAVILY_URL, { key, signal, body });
-    if (res.status !== 432 && res.status !== 433 && res.status !== 401) return res;
+    const name = keys.length > 1 ? `TAVILY_API_KEY #${keys.indexOf(key) + 1}` : 'TAVILY_API_KEY';
+    const dead = res.status === 432 || res.status === 433 || res.status === 401;
+    if (dead) noteKey(name, 'dead');
+    else if (res.status === 429) noteKey(name, 'limited');
+    else if (res.ok) noteKey(name, 'ok');
+    if (!dead) return res;
     tavilyResting.set(key, Date.now() + TAVILY_KEY_REST_MS);
   }
   return res;
@@ -307,7 +313,14 @@ async function postSerper(body, signal) {
       headers: { 'X-API-KEY': key, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     });
-    if (res.status !== 400 && res.status !== 401 && res.status !== 403) return res;
+    const name = keys.length > 1 ? `SERPER_API_KEY #${keys.indexOf(key) + 1}` : 'SERPER_API_KEY';
+    const dead = res.status === 400 || res.status === 401 || res.status === 403;
+    // A 400 is also what a bad query gets, so only a credit message marks the key.
+    const spent = res.status !== 400 || /credit/i.test(await res.clone().text().catch(() => ''));
+    if (dead && spent) noteKey(name, 'dead');
+    else if (res.status === 429) noteKey(name, 'limited');
+    else if (res.ok) noteKey(name, 'ok');
+    if (!dead) return res;
     serperResting.set(key, Date.now() + SERPER_KEY_REST_MS);
   }
   return res;

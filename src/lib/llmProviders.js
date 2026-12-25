@@ -1,3 +1,4 @@
+import { noteKey } from './keyHealth.js';
 // Free-allowance language model providers: Groq and Google Gemini. Neither
 // searches the web by itself here (Gemini can, when GEMINI_GROUNDING=1); they
 // answer from the text the caller gives them. Both are used two ways: as the
@@ -209,6 +210,22 @@ async function tryModels(provider, models, budgetMs, attempt) {
   throw new ProviderError(reasons.join(' | '), { status: last.status, provider });
 }
 
+// The variable name a key came from, for the key health report.
+function keyName(provider, headers) {
+  const sent = Object.values(headers ?? {}).join(' ');
+  const n = keyNumbers(provider).find((i) => sent.includes(keyFor(provider, i)));
+  return n ? (n === 1 ? KEY_PREFIX[provider] : `${KEY_PREFIX[provider]}_${n}`) : null;
+}
+function noteAnswer(provider, headers, status, why = '', details = '') {
+  const name = keyName(provider, headers);
+  if (!name) return;
+  // Gemini words a busy minute and a spent day the same; only its quota id tells them apart.
+  const spent = provider === 'gemini' ? /PerDay/i.test(details) : /per day|tpd|rpd|quota|credit/i.test(why);
+  if (status === 401 || status === 403 || status === 402 || (status === 429 && spent) || (status === 400 && /api key/i.test(why))) noteKey(name, 'dead');
+  else if (status === 429) noteKey(name, 'limited');
+  else if (status < 400) noteKey(name, 'ok');
+}
+
 async function post(url, { headers, body, budgetMs, provider, keepOnNotFound = false, onHeaders = null }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), budgetMs);
@@ -223,10 +240,12 @@ async function post(url, { headers, body, budgetMs, provider, keepOnNotFound = f
     if (!res.ok) {
       const errBody = await res.json().catch(() => null);
       const why = String(errBody?.error?.message ?? errBody?.message ?? '').slice(0, 160);
+      noteAnswer(provider, headers, res.status, why, JSON.stringify(errBody?.error?.details ?? ''));
       // Refused keys (401, 403) are handled per key in tryModels.
       if (res.status === 404 && !keepOnNotFound) disableProvider(provider, 30 * 60_000);
       throw new ProviderError(`${provider} request failed with status ${res.status}${why ? `: ${why}` : ''}`, { status: res.status, provider });
     }
+    noteAnswer(provider, headers, res.status);
     return await res.json();
   } catch (err) {
     if (err instanceof ProviderError) throw err;

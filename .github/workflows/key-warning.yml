@@ -1,0 +1,20 @@
+name: API key warning
+
+# Fails, so GitHub sends an email, when an outside API key is running out or
+# refused. Shows key variable names only.
+
+on:
+  schedule:
+    - cron: "17 */3 * * *"
+  workflow_dispatch: {}
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read the key report
+        run: |
+          report=$(curl -sf --retry 3 --retry-all-errors --max-time 90 https://telegraph-onchain-tx-lookup-miner.onrender.com/health/keys) \
+            || { echo "::error::Could not reach the service, so the keys were not checked."; exit 1; }
+          echo "$report" | jq -r '.warnings[] | "::error::" + .'
+          test "$(echo "$report" | jq -r .status)" = "ok"
