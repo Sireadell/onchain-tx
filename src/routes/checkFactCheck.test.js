@@ -1,3 +1,4 @@
+import { restateClaim } from './checkFactCheck.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildApp } from '../app.js';
@@ -101,7 +102,7 @@ test('fact-check: a verdict buried mid-answer is hoisted to the front of the gra
   const res = await fetch(`${base}/fact-check?claim=${encodeURIComponent('the Eiffel Tower is in Berlin')}`);
   const body = await res.json();
   assert.equal(body.verdict, 'False');
-  assert.match(body.summary, /^False\. Sources agree/);
+  assert.match(body.summary, /^False\. The claim "the Eiffel Tower is in Berlin" is false\. Sources agree/);
 });
 
 test('fact-check: router framing is peeled and the claim reaches the provider as data after the instruction', async (t) => {
@@ -166,4 +167,11 @@ test('settleReversal keeps the correction unless the evidence sides with the fir
   assert.equal(settleReversal('False', 'True', 'contradicts'), 'False');
   assert.equal(settleReversal('Mostly False', 'True', 'supports'), 'True');
   assert.equal(settleReversal('False', 'True', 'neither'), 'True');
+});
+
+test('fact-check: only a plain statement is restated beside its verdict', () => {
+  assert.equal(restateClaim('Water boils at 100 C', 'True', 'True. It does.'), 'True. The claim "Water boils at 100 C" is true. It does.');
+  for (const claim of ['verify the label of losartan', 'Is P13569 the CFTR record', 'In biology, is P13569 canonical', 'What is the capital of France', 'Who invented the telephone', 'whether the moon is cheese']) {
+    assert.equal(restateClaim(claim, 'True', 'True. It is.'), 'True. It is.');
+  }
 });
