@@ -104,6 +104,7 @@ import { createRefusalFallbackMiddleware } from './lib/refusalFallback.js';
 import { createConceptQuestionMiddleware } from './lib/conceptQuestion.js';
 import { createGaveUpReaderMiddleware } from './lib/gaveUpReader.js';
 import { createGivenEvidenceMiddleware } from './lib/givenEvidence.js';
+import { createC2paReportMiddleware } from './lib/c2paReport.js';
 import { spendCallerMiddleware } from './lib/spendGuard.js';
 
 // Each route has its own bucket. The default allows dispatcher bursts while
@@ -405,6 +406,7 @@ export function buildApp() {
   app.use(refusalFallbackMiddleware);
   // General questions sent to a lookup are answered here, before the route.
   app.use(conceptQuestionMiddleware);
+app.use(createC2paReportMiddleware());
 app.use(givenEvidenceMiddleware);
 
   app.use('/health', forwardAsyncErrors(healthRouter));
