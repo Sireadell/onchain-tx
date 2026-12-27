@@ -119,7 +119,7 @@ const SCENARIO_PROMPT = [
 
 // A verdict written before the working came out wrong ("No" for a return that
 // its own next sentence allowed), so the working is asked for first and cut off.
-const WORK_FIRST = ' First work through the dates, rules and sums after the word WORK: (where a rule says "whichever is later", compare both end dates and take the later). Then write ANSWER: followed by your reply, which opens with the verdict or figure your working reached.';
+const WORK_FIRST = ' First work through the dates, rules and sums after the word WORK: (where a rule says "whichever is later", compare both end dates and take the later). When several tests are asked about, mark each one pass or fail: the verdict is No if any single one fails. Then write ANSWER: followed by your full reply in 2 to 4 sentences: the verdict or figure your working reached first, then the facts that decide it.';
 
 // "Returnable until DATE or for N days, whichever is later" is date arithmetic.
 export function laterWindow(question) {

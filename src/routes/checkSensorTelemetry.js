@@ -16,6 +16,7 @@ import { Router } from 'express';
 import { firstUsableValue, freeTextParam } from '../lib/entityExtract.js';
 import { paramsOf } from '../lib/liveJson.js';
 import { findPublicSensor, readPublicSensor, freshnessWindowSeconds } from '../lib/publicSensors.js';
+import { noaaRequest, noaaReading } from '../lib/noaaStation.js';
 
 const router = Router();
 
@@ -244,6 +245,12 @@ async function handle(req, res) {
   const maxRaw = firstUsableValue(p.max, p.max_value);
   const min = minRaw != null && Number.isFinite(Number(minRaw)) ? Number(minRaw) : fromText.min;
   const max = maxRaw != null && Number.isFinite(Number(maxRaw)) ? Number(maxRaw) : fromText.max;
+
+  const dated = structuredReading == null ? noaaRequest(question) : null;
+  if (dated) {
+    const answer = await noaaReading(dated).catch(() => null);
+    if (answer) return res.json(answer);
+  }
 
   if (structuredReading == null && question) {
     const found = findPublicSensor(question);
