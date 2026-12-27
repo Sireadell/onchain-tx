@@ -93,6 +93,10 @@ function placeAfterSubject(topic) {
 
 export function extractTopic(raw) {
   let text = String(raw).trim().slice(0, MAX_TOPIC_CHARS).replace(/[{}[\]"“”]/g, ' ').replace(/\s+/g, ' ').trim();
+  // "Give one headline on where X happened ... and one on Y" searched for "Give
+  // one". The subject is what follows "headline on", up to the next request.
+  const asked = /^(?:give|list|show|report)\b[^.?]{0,30}?\bheadlines?\s+(?:on|about)\s+(?:where\s+|when\s+|how\s+)?(.{4,160}?)(?:\s+and\s+(?:one|another)\b|[.?!](?=\s|$)|$)/i.exec(text);
+  if (asked) text = asked[1];
   // Conversational openings and endings are not part of the subject.
   text = text
     .replace(/^(?:what[’']?s|what\s+is)\s+(?:going\s+on|happening|new)\s+(?:in|with)\s+(?:the\s+)?/i, '')
