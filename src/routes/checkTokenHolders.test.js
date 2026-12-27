@@ -137,16 +137,16 @@ test('token-holders: an unlisted name is found by search, skipping unpriced copi
     const u = String(url);
     if (u.includes('/search')) {
       return new Response(JSON.stringify({ items: [
-        { type: 'token', token_type: 'ERC-20', name: 'Ondo', symbol: 'ONDO', address_hash: TOKEN, exchange_rate: null },
-        { type: 'token', token_type: 'ERC-20', name: 'Ondo', symbol: 'ONDO', address_hash: real, exchange_rate: '0.8', circulating_market_cap: '2500000000' },
+        { type: 'token', token_type: 'ERC-20', name: 'Zorp', symbol: 'ZORP', address_hash: TOKEN, exchange_rate: null },
+        { type: 'token', token_type: 'ERC-20', name: 'Zorp', symbol: 'ZORP', address_hash: real, exchange_rate: '0.8', circulating_market_cap: '2500000000' },
       ] }), { status: 200 });
     }
-    if (u.includes(real)) return new Response(JSON.stringify({ holders_count: 223412, name: 'Ondo', symbol: 'ONDO' }), { status: 200 });
+    if (u.includes(real)) return new Response(JSON.stringify({ holders_count: 223412, name: 'Zorp', symbol: 'ZORP' }), { status: 200 });
     return new Response('{}', { status: 404 });
   });
   const base = startServer(t);
 
-  const res = await fetch(`${base}/token-holders?question=${encodeURIComponent('What is the holder count of Ondo?')}`);
+  const res = await fetch(`${base}/token-holders?question=${encodeURIComponent('What is the holder count of Zorp?')}`);
   const body = await res.json();
   assert.equal(body.status, 'ok');
   assert.equal(body.holders_count, 223412);

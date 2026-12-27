@@ -214,6 +214,26 @@ async function feeHistory(chainKey, url, block) {
   return (await reply.json()).result;
 }
 
+// "How high was the base fee at block A, and how high at block B?" wants both.
+export function askedBlocks(text) {
+  const all = [...String(text ?? '').matchAll(/\bblock\s*(?:number\s*|#\s*|height\s*)?([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{5,})\b/gi)];
+  return [...new Set(all.map((m) => Number(m[1].replace(/,/g, ''))))].slice(0, 3);
+}
+
+async function handleBlockBaseFees(res, chainKey, blocks) {
+  const [label, url] = HISTORY_RPC[chainKey] ?? [EXTRA_GAS_CHAINS.find((c) => c.key === chainKey)?.label, null];
+  if (!label) return unavailable(res, chainKey, null);
+  let fees;
+  try {
+    fees = await Promise.all(blocks.map(async (b) => Number(BigInt((await feeHistory(chainKey, url, b)).baseFeePerGas[0])) / 1e9));
+  } catch (err) {
+    return unavailable(res, label, err);
+  }
+  const parts = blocks.map((b, i) => `${Number(fees[i].toFixed(9))} gwei at block ${b}`);
+  const summary = `The ${label} base fee was ${parts.join(' and ')}. Source: eth_feeHistory for those blocks.`;
+  return res.json({ chain: chainKey, status: 'ok', verdict: 'found', summary, confidence: 1.0, canonical: [chainKey, 'base_fee', ...blocks].join(':'), as_of: new Date().toISOString() });
+}
+
 async function handleBlockGas(res, chainKey, block) {
   const [label, url] = HISTORY_RPC[chainKey] ?? [EXTRA_GAS_CHAINS.find((c) => c.key === chainKey)?.label, null];
   if (!label) return unavailable(res, chainKey, null);
@@ -266,6 +286,8 @@ async function handleGasPrice(req, res) {
     );
   }
   const block = askedBlock(question);
+  const blocks = askedBlocks(question);
+  if (blocks.length > 1 && /\bbase fee\b/i.test(question)) return handleBlockBaseFees(res, historyChain(params, question), blocks);
   if (block) return handleBlockGas(res, historyChain(params, question), block);
   const chainText = withoutFeeTerms(question);
   const nonEvm = nonEvmChain(params?.chain)
