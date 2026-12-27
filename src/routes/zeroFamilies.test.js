@@ -36,3 +36,20 @@ test('general knowledge is not treated as a post search', () => {
   assert.equal(isGeneralQuestion('What year was Twitter founded?'), true);
   assert.equal(isGeneralQuestion('What are people saying about yarn?'), false);
 });
+
+import { conceptQuestion, scenarioQuestion } from '../lib/conceptQuestion.js';
+
+test('explanations and stated sums on lookup routes are answered, not looked up', () => {
+  assert.ok(conceptQuestion('/gas-price', { q: 'Why does an ERC-20 token transfer cost more gas than a native ETH transfer?' }));
+  assert.equal(conceptQuestion('/gas-price', { q: 'Why is gas high today?' }), null);
+  assert.equal(conceptQuestion('/token-holders', { q: 'How many distinct addresses hold TUZ on Ethereum?' }), null);
+  assert.ok(scenarioQuestion('/return-policy-verify', { q: 'Petalbum Florists takes complaints within 48 hours of delivery. Am I still covered?' }));
+  assert.equal(scenarioQuestion('/return-policy-verify', { q: "What is Screwfix's return window? Say if verified against the retailer's own page, with the source URL." }), null);
+});
+
+import { laterWindow } from '../lib/conceptQuestion.js';
+
+test('whichever is later is computed, not guessed', () => {
+  const q = 'Purchases made 1 November to 24 December 2026 are returnable until 15 January 2027 or for 14 days, whichever is later. Yoga mat bought 6 November 2026, return date 14 January 2027. Accepted?';
+  assert.match(laterWindow(q), /^Yes, accepted/);
+});

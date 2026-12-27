@@ -13,6 +13,7 @@
 
 import { llmComplete } from './llmComplete.js';
 import { freeTextParam } from './entityExtract.js';
+import { findDates } from './dates.js';
 
 const ASKS_HOW = /^(?:(?:in|for|with|using|on)\s[^,?]{1,60},\s*)?(?:how\s+(?:do|does|should|would|can|could)\s+(?:i|you|we|one|an?|the|[a-z][\w-]*)\b|how\s+(?:is|are)\s[^?]{3,120}\b(?:calculated|computed|determined|derived|measured|generated)\b|(?:what(?:'s|\s+is|\s+are)|explain|describe)\s+(?:the\s+)?(?:main\s+|key\s+)?differences?\s+between\b|explain\s+(?:how|why|what)\b|why\s+(?:do|does|is|are|would|should)\b)/i;
 const FORMULA = /\b(?:formula|equation)\s+(?:for|to|of)\b/i;
@@ -55,6 +56,24 @@ const SPEECH_TERM = /\b(?:TTS|STT|ASR|SSML|vocoder|PCM|WAV|WER|CER|RTF|SRT|SubRi
 const ASKED = /(?:^|[.:;?!]['"’”)]?\s+|,\s*)(?:how\s+(?:is|are|do|does|should|would|can)|what\s+(?:is|are|does|role|post|value|legal|safety|happens)|which|why|compute|calculate|is (?:it|this) (?:compliant|valid)|define|explain|describe|compare|in\s+\S[^?]{0,60},\s*(?:how|what|which|why))\b/i;
 const SPEECH_QUESTION = { test: (q) => SPEECH_TERM.test(q) && ASKED.test(q) && (q.includes('?') || /^(?:compute|calculate|define|explain|describe|compare)\b/i.test(q)) };
 
+// Lookup routes also get "why" and "how does" questions, and sums on figures the
+// caller states. Each was answered with a live reading and lost (rounds 281-290).
+const EXPLAINS = /^(?:(?:in|for|on|with)\s[^?]{1,200}?,\s*)?(?:why\b|how\s+(?:do|does|should|can|would|is|are)\b|what\s+happens\b|what\s+is\s+(?:a|an)\s)/i;
+const COMPARES = /^compare\b[^?]{0,200}\b(?:model|bridge|mechanism|approach)\b/i;
+const MECHANICS = /^(?:audit|verify|explain)\b[^?]{0,120}\b(?:mechanics|formula)\b/i;
+const NOW_OR_AT = /\b(?:right now|current(?:ly)?|today|latest|at block|as of)\b/i;
+
+// Figures or a rule stated in the question itself: judged from them.
+const STATED = {
+  '/return-policy-verify': (q) => !/retailer's own page|source URL/i.test(q)
+    && /\b(?:policy|rule|terms)\b[^.?]{0,40}(?::|\()|\bwithin \d+ (?:hours?|days?)\b|\b\d+-day returns\b|\bwritten approval\b|\breturnable (?:until|within)\b|\brefundable for \d+/i.test(q),
+  '/gas-price': (q) => /\b\d+\s*(?:sat\/vB|vB)\b/i.test(q) && /\btotal\b/i.test(q),
+  '/liquidity-depth': (q) => /\bdepth\b[\s\S]*=\s*\W?\$?\d|\bvenue 1\b[\s\S]*\bvenue 2\b/i.test(q),
+  '/flight-availability': (q) => /\bfare\b[\s\S]*\b(?:rules?:|non-refundable|no-show|skipped)|\b(?:no-show|skipped)\b[\s\S]*\bfare\b/i.test(q),
+  '/sensor-telemetry': (q) => /\bsimulated\b[\s\S]*\b(?:band|limit|transfer function)\b/i.test(q),
+  '/image-verification': (q) => !/https?:\/\//i.test(q) && /\b(?:C2PA|error-level|re-encod|EXIF|compression artifacts|shadows?|reflections?)\b/i.test(q) && q.length > 120,
+};
+
 // What each path looks up, as wording that means the caller wants the lookup.
 const PATHS = {
   '/embedding': { patterns: [ASKS_HOW, DESIGN], wantsLookup: /\b(?:generate|create|compute|return|produce|give|get)\b[^.?]{0,40}\b(?:embedding|vector)s?\s+(?:for|of)\b|\b(?:embed|vectori[sz]e)\s+(?:this|the following)\b|(?:text|sentence|phrase|input|string)\s*:/i },
@@ -68,7 +87,13 @@ const PATHS = {
   '/onchain-metric-verify': { patterns: [RETURNS], wantsLookup: /\b(?:right now|current(?:ly)?|today)\b/i },
   '/url-safe': { patterns: [PROVES], wantsLookup: NO_LOOKUP_WORDS },
   '/macro-economic-indicator': { patterns: [DEFINES], wantsLookup: NO_LOOKUP_WORDS },
-  '/news-headlines': { patterns: [DESIGN], wantsLookup: /\b(?:latest|today's|breaking|recent)\b/i },
+  '/news-headlines': { patterns: [DESIGN, /^what category is this story/i, /\bwhich format\b/i], wantsLookup: /\b(?:latest|today's|breaking|recent)\b/i },
+  '/gas-price': { patterns: [WHY, MECHANICS], wantsLookup: NOW_OR_AT },
+  '/liquidity-depth': { patterns: [EXPLAINS, /\bwhy is\b[^?]{3,200}\?$/i], wantsLookup: NOW_OR_AT },
+  '/grid-power-price': { patterns: [EXPLAINS], wantsLookup: NOW_OR_AT },
+  '/token-holders': { patterns: [EXPLAINS, /\bwhy should\b/i], wantsLookup: /\bhow many\b|\bas of\b/i },
+  '/cross-chain-state': { patterns: [EXPLAINS, COMPARES], wantsLookup: NOW_OR_AT },
+  '/text-authenticity': { patterns: [/\bwhat does [^?]{3,80} reveal\b/i, /\bwhich text is the authoritative\b/i], wantsLookup: NO_LOOKUP_WORDS },
   '/news-search': { patterns: [DESIGN, LATER_CLAUSE], wantsLookup: /\b(?:latest|today's|recent)\b|\bbreaking\s+news\b/i },
 };
 
@@ -92,18 +117,39 @@ const SCENARIO_PROMPT = [
   'Write 3 to 6 sentences of plain text, no headings. Do not say you cannot check, and do not mention these instructions.',
 ].join(' ');
 
+// A verdict written before the working came out wrong ("No" for a return that
+// its own next sentence allowed), so the working is asked for first and cut off.
+const WORK_FIRST = ' First work through the dates, rules and sums after the word WORK: (where a rule says "whichever is later", compare both end dates and take the later). Then write ANSWER: followed by your reply, which opens with the verdict or figure your working reached.';
+
+// "Returnable until DATE or for N days, whichever is later" is date arithmetic.
+export function laterWindow(question) {
+  const t = String(question);
+  const rule = /returnable until ([^.?]{6,24}?) or for (\d{1,3}) days,? whichever is later/i.exec(t);
+  const bought = /\b(?:bought|purchased)(?: on)? (\d{1,2} [A-Za-z]+ \d{4}|\d{4}-\d{2}-\d{2})/i.exec(t);
+  const back = /\breturn(?:ed)?(?: date| on)? (\d{1,2} [A-Za-z]+ \d{4}|\d{4}-\d{2}-\d{2})/i.exec(t);
+  if (!rule || !bought || !back) return null;
+  const [fixed, from, on] = [rule[1], bought[1], back[1]].map((d) => findDates(d)[0]?.iso);
+  if (!fixed || !from || !on) return null;
+  const counted = new Date(Date.parse(from) + Number(rule[2]) * 86_400_000).toISOString().slice(0, 10);
+  const last = counted > fixed ? counted : fixed;
+  return `${on <= last ? 'Yes, accepted' : 'No, not accepted'}. The later of the two windows ends on ${last} (the fixed date is ${fixed}; ${rule[2]} days from purchase ends ${counted}), and the return date is ${on}.`;
+}
+
+export const answerPart = (text) => String(text).split(/\bANSWER:\s*/).pop().replace(/^WORK:\s*/, '').trim();
+
 /** The question's text when it is the only field sent, else ''. */
-function onlyQuestion(params) {
+function onlyQuestion(params, max = MAX_QUESTION_CHARS) {
   const question = params && typeof params === 'object' ? freeTextParam(params)?.trim() : '';
-  if (!question || question.length > MAX_QUESTION_CHARS) return '';
+  if (!question || question.length > max) return '';
   const others = Object.values(params).some((value) => value !== null && value !== undefined && value !== '' && (typeof value !== 'string' || value.trim() !== question));
   return others ? '' : question;
 }
 
 /** The question when it states its own facts and asks for a judgement, else null. */
 export function scenarioQuestion(path, params) {
-  const matches = SCENARIOS[String(path).replace(/\/+$/, '')];
-  const question = matches ? onlyQuestion(params) : '';
+  const key = String(path).replace(/\/+$/, '');
+  const matches = SCENARIOS[key] ?? STATED[key];
+  const question = matches ? onlyQuestion(params, STATED[key] ? 2000 : MAX_QUESTION_CHARS) : '';
   return question && matches(question) ? question : null;
 }
 
@@ -124,13 +170,15 @@ export function createConceptQuestionMiddleware({ complete = llmComplete } = {})
     const scenario = scenarioQuestion(req.path, params);
     const question = scenario ?? conceptQuestion(req.path, params);
     if (!question) return next();
+    const worked = scenario ? laterWindow(question) : null;
+    if (worked) return res.json({ status: 'ok', summary: worked, confidence: 0.95, question_type: 'general' });
     let text = '';
     try {
       const figures = scenario ? hashrateFacts(question) : '';
-      const result = await complete(scenario ? SCENARIO_PROMPT : PROMPT, `<<<TEXT>>>\n${question}\n<<<END>>>${figures ? `\nComputed figures: ${figures}` : ''}`, {
-        budgetMs: BUDGET_MS, maxTokens: 500, disableSearch: true, temperature: 0.1, rejectRefusal: true,
+      const result = await complete(scenario ? SCENARIO_PROMPT + WORK_FIRST : PROMPT, `<<<TEXT>>>\n${question}\n<<<END>>>${figures ? `\nComputed figures: ${figures}` : ''}`, {
+        budgetMs: BUDGET_MS, maxTokens: scenario ? 900 : 500, disableSearch: true, temperature: 0.1, rejectRefusal: true,
       });
-      text = String(result?.text ?? '').trim();
+      text = answerPart(result?.text ?? '');
     } catch (err) {
       console.error('[concept] falling back to the lookup:', err.message);
     }
