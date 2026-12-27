@@ -11,6 +11,7 @@
 // automated reads, so those questions get a plain "not covered" with the
 // requested fields left empty rather than a guessed price.
 
+import { liveFxRate } from '../lib/fxNow.js';
 import { Router } from 'express';
 import { firstUsableValue, freeTextParam } from '../lib/entityExtract.js';
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
@@ -25,7 +26,7 @@ export const ZONES = [
   { bzn: 'FR', names: ['fr', 'france', 'french'] },
   { bzn: 'NL', names: ['nl', 'netherlands', 'dutch', 'holland', 'apx'] },
   { bzn: 'BE', names: ['be', 'belgium', 'belgian', 'belpex'] },
-  { bzn: 'AT', names: ['at', 'austria'] },
+  { bzn: 'AT', names: ['at', 'austria', 'awattar'] },
   { bzn: 'CH', names: ['ch', 'switzerland', 'swiss'] },
   { bzn: 'PL', names: ['pl', 'poland', 'polish'] },
   { bzn: 'ES', names: ['es', 'spain', 'spanish', 'omie'] },
@@ -41,7 +42,7 @@ export const ZONES = [
   { bzn: 'LV', names: ['lv', 'latvia'], elering: 'lv' },
   { bzn: 'LT', names: ['lt', 'lithuania'], elering: 'lt' },
   { bzn: 'CZ', names: ['cz', 'czech', 'czechia'] },
-  { bzn: 'HU', names: ['hu', 'hungary'] },
+  { bzn: 'HU', names: ['hu', 'hungary', 'hupx', 'hungarian'] },
 ];
 
 // Two-letter codes only count when written as a code: in capitals in the
@@ -206,6 +207,27 @@ function pickPoint(pts, when) {
   return best ?? pts[0];
 }
 
+// Asked in US dollars, the euro price is converted at the day's reference rate.
+async function inDollars(text, eur) {
+  if (!/\bUS ?dollars?\b|\bUSD\b/i.test(text)) return '';
+  const fx = await liveFxRate('EUR', 'USD').catch(() => null);
+  return fx ? ` That is ${(eur * fx.rate).toFixed(2)} USD per MWh (1 EUR = ${fx.rate} USD, ${fx.source}).` : '';
+}
+
+// The free price source refuses rapid repeats, so a day's prices are kept for
+// ten minutes. Only the live source is cached, never an injected one.
+const DAY_CACHE = new Map();
+async function cachedDay(url, getJsonImpl) {
+  const hit = getJsonImpl === getJson ? DAY_CACHE.get(url) : null;
+  if (hit && Date.now() - hit.at < 600_000) return hit.data;
+  const data = await getJsonImpl(url, { timeoutMs: 12000 }).catch(async () => { await new Promise((r) => setTimeout(r, 1500)); return getJsonImpl(url, { timeoutMs: 12000 }); });
+  if (getJsonImpl === getJson) {
+    if (DAY_CACHE.size > 200) DAY_CACHE.clear();
+    DAY_CACHE.set(url, { at: Date.now(), data });
+  }
+  return data;
+}
+
 async function europeAnswer(res, zone, text, getJsonImpl) {
   const when = parseWhen(text);
   const nowSec = Math.floor(Date.now() / 1000);
@@ -221,7 +243,7 @@ async function europeAnswer(res, zone, text, getJsonImpl) {
       source = 'Elering (Nord Pool day-ahead, dashboard.elering.ee)';
     } else {
       const url = `https://api.energy-charts.info/price?bzn=${encodeURIComponent(zone.bzn)}&start=${day}&end=${day}`;
-      const d = await getJsonImpl(url, { timeoutMs: 12000 }).catch(async () => { await new Promise((r) => setTimeout(r, 1500)); return getJsonImpl(url, { timeoutMs: 12000 }); });
+      const d = await cachedDay(url, getJsonImpl);
       pts = (d.unix_seconds ?? []).map((t, i) => ({ t, p: d.price?.[i] })).filter((x) => Number.isFinite(x.p));
       source = 'Energy-Charts (ENTSO-E day-ahead)';
     }
@@ -241,7 +263,7 @@ async function europeAnswer(res, zone, text, getJsonImpl) {
   res.json({
     status: 'ok',
     found: true,
-    summary: `${head} That day ranges ${r2(s.min)} to ${r2(s.max)} EUR/MWh, average ${r2(s.avg)} (${s.points} intervals).${rtNote} Source: ${source}.`,
+    summary: `${head}${await inDollars(text, point ? point.p : s.avg)} That day ranges ${r2(s.min)} to ${r2(s.max)} EUR/MWh, average ${r2(s.avg)} (${s.points} intervals).${rtNote} Source: ${source}.`,
     confidence: 0.9,
     canonical: `grid-power-price:${zone.bzn}:${at ?? day}`,
     zone: zone.bzn,

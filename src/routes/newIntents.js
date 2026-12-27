@@ -126,7 +126,8 @@ export async function registryFacts(text) {
       facts.push(`Legal entity: ${lei?.legal_name ?? listed.name}${listed.state ? `, incorporated in ${listed.state}` : ''}${lei ? `, LEI ${lei.lei}, jurisdiction ${lei.jurisdiction ?? 'not stated'}` : ''}, ticker ${listed.ticker}, SEC CIK ${listed.cik}. Sources: SEC company filings${lei ? ' and the GLEIF register' : ''}, matched to ${domain} by company name.`);
     }
   }
-  if (domain) {
+  // Unasked mail records led the answer and buried it (rounds 281-290).
+  if (domain && /\b(?:mx|e-?mail|mail|deliver)/i.test(question)) {
     // A lookup that fails says nothing; it is not proof of no mail.
     const mx = await resolveMx(domain).catch(() => []);
     if (mx.length) facts.push(`MX status: ${domain} receives mail (${mx.sort((a, b) => a.priority - b.priority).slice(0, 2).map((m) => m.exchange).join(', ')}).`);
