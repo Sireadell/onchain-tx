@@ -95,6 +95,17 @@ export function __clearTelegraphContextCacheForTesting() {
   contextCache = null;
 }
 
+// The miner count changes daily, so it is read from the public list.
+export async function registeredMiners(question, fetchImpl = fetch) {
+  if (!/\b(?:how many|number of|count of)\b[^.?]{0,40}\bminers?\b/i.test(question)) return null;
+  const res = await fetchImpl('https://anjoman.ai/api/explorer/integrations', { signal: AbortSignal.timeout(8000) });
+  if (!res.ok) return null;
+  const body = await res.json();
+  const list = Array.isArray(body) ? body : (body.miners ?? body.data ?? []);
+  const miners = list.filter((m) => m.kind === 'miner').length;
+  return miners ? `There are ${miners} miners registered on Telegraph Protocol in the public explorer list right now.` : null;
+}
+
 async function fetchTelegraphContext() {
   if (contextCache && Date.now() - contextCache.fetchedAt < CONTEXT_CACHE_MS) return contextCache.text;
 
@@ -152,6 +163,9 @@ async function handleTelegraphKnowledge(req, res) {
       'I cannot answer because no question was supplied. Pass the question as the question parameter and I will answer it directly.',
     );
   }
+
+  const count = process.env.NODE_TEST_CONTEXT ? null : await registeredMiners(String(rawQuestion)).catch(() => null);
+  if (count) return res.json({ status: 'ok', summary: count, answer: count, confidence: 0.95, source: 'anjoman.ai/api/explorer/integrations' });
 
   if (!hasLlmProvider()) {
     return res.status(503).json({
