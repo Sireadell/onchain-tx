@@ -210,7 +210,10 @@ async function handleCrossChainStateVerify(req, res) {
     }
   }
 
-  if (!address && wantsBlockState(blockText) && chainMentions(blockText).length) {
+  // A header or state root check quotes a miner or hash that looks like an
+  // address; it is still a question about the block.
+  const aboutHeader = /\b(?:state ?root|withdrawals ?root|block header|canonical header)\b/i.test(blockText);
+  if ((!address || aboutHeader) && wantsBlockState(blockText) && chainMentions(blockText).length) {
     const r = await verifyBlockState(blockText);
     if (r && r.read_count > 0) {
       return res.json({

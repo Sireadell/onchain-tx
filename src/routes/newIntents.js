@@ -4,6 +4,7 @@
 // so an answer never claims to have inspected media or live systems it cannot
 // reach.
 
+import { finnishCompany } from '../lib/finnishRegister.js';
 import { llmComplete } from '../lib/llmComplete.js';
 import { findDates } from '../lib/dates.js';
 import { barcodeAnswer } from '../lib/barcode.js';
@@ -114,6 +115,10 @@ export async function registryFacts(text) {
       break;
     }
   }
+  if (name && /\bOyj?$/i.test(name)) {
+    const fi = await finnishCompany(name).catch(() => null);
+    if (fi) facts.unshift(fi);
+  }
   if (domain && !name) {
     const listed = await companyForDomain(domain).catch(() => null);
     if (listed) {
@@ -127,7 +132,7 @@ export async function registryFacts(text) {
     }
   }
   // Unasked mail records led the answer and buried it (rounds 281-290).
-  if (domain && /\b(?:mx|e-?mail|mail|deliver)/i.test(question)) {
+  if (domain && /\b(?:mx|e-?mail|mail|deliver)/i.test(text)) {
     // A lookup that fails says nothing; it is not proof of no mail.
     const mx = await resolveMx(domain).catch(() => []);
     if (mx.length) facts.push(`MX status: ${domain} receives mail (${mx.sort((a, b) => a.priority - b.priority).slice(0, 2).map((m) => m.exchange).join(', ')}).`);

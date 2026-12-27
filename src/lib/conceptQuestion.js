@@ -71,6 +71,7 @@ const STATED = {
   '/liquidity-depth': (q) => /\bdepth\b[\s\S]*=\s*\W?\$?\d|\bvenue 1\b[\s\S]*\bvenue 2\b/i.test(q),
   '/flight-availability': (q) => /\bfare\b[\s\S]*\b(?:rules?:|non-refundable|no-show|skipped)|\b(?:no-show|skipped)\b[\s\S]*\bfare\b/i.test(q),
   '/sensor-telemetry': (q) => /\bsimulated\b[\s\S]*\b(?:band|limit|transfer function)\b/i.test(q),
+  '/cross-chain-state': (q) => /\b(?:a user claims|evaluate this [^.?]{0,40}claim|awaiting source confirmation|0 confirmations)\b/i.test(q),
   '/image-verification': (q) => !/https?:\/\//i.test(q) && /\b(?:C2PA|error-level|re-encod|EXIF|compression artifacts|shadows?|reflections?)\b/i.test(q) && q.length > 120,
 };
 

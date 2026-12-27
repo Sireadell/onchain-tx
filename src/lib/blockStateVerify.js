@@ -171,7 +171,11 @@ const short = (label) => label.replace(' (Optimism)', '').replace(' mainnet', ''
 // of 66-character hashes far below short ones (2026-11-19: about 4 logits
 // lower on the same question), so hashes stay out of the text; the
 // structured fields carry the block numbers.
-export async function verifyBlockState(text) {
+export async function verifyBlockState(asked) {
+  // "Ethereum block N ... claimed on Base" is a block on Ethereum: the other
+  // chain only says where the claim was used.
+  const oneEthBlock = /\b(?:Ethereum|L1) block\s+\d/i.test(asked) && new Set(blockRefs(asked).map((r) => String(r.value))).size === 1;
+  const text = oneEthBlock ? asked.replace(/\b(?:on|used by|reached|relayed to)\s+(?:Base|Optimism|Arbitrum|Polygon)\b/gi, ' ') : asked;
   const pairs = pairChainsWithBlocks(text);
   if (!pairs.length) return null;
   const results = await Promise.all(pairs.map(readOne));
@@ -218,7 +222,12 @@ export async function verifyBlockState(text) {
   } else {
     const [a] = results;
     verdict = verdict ?? (a.exists ? (a.header_hash_matches === false ? 'unconfirmed' : 'valid') : a.exists === false ? 'not_found' : 'unavailable');
-    if (a.exists && a.header_hash_matches !== false) parts.push(`Yes: ${a.label} block ${fmt(a.number)} (${a.timestamp.slice(0, 10)}) has a valid header: re-hashing its fields gives exactly its block hash.`);
+    const claimed = /\bstate[\s-]?root\b[^.?]{0,40}?(0x[0-9a-f]{30,64})/i.exec(asked)?.[1];
+    if (claimed && a.exists && a.state_root) {
+      const agrees = a.state_root.toLowerCase() === claimed.toLowerCase();
+      verdict = agrees ? 'valid' : 'mismatch';
+      parts.push(agrees ? `Yes, the claimed state root is the canonical one for ${a.label} block ${fmt(a.number)}.` : `No, the claimed state root does not agree: the canonical state root of ${a.label} block ${fmt(a.number)} is ${a.state_root}.`);
+    } else if (a.exists && a.header_hash_matches !== false) parts.push(`Yes: ${a.label} block ${fmt(a.number)} (${a.timestamp.slice(0, 10)}) has a valid header: re-hashing its fields gives exactly its block hash.`);
     else if (a.exists) parts.push(`The ${a.label} block ${fmt(a.number)} header could not be confirmed from its fields.`);
     else if (a.exists === false) parts.push(`No: ${a.label} has no block ${fmt(a.requested)} yet${a.head ? ` (its latest is ${fmt(a.head)})` : ''}.`);
     else parts.push(`${a.label} could not be read right now.`);
