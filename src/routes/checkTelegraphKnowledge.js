@@ -96,14 +96,20 @@ export function __clearTelegraphContextCacheForTesting() {
 }
 
 // The miner count changes daily, so it is read from the public list.
+let minerCount = null;
 export async function registeredMiners(question, fetchImpl = fetch) {
   if (!/\b(?:how many|number of|count of)\b[^.?]{0,40}\bminers?\b/i.test(question)) return null;
-  const res = await fetchImpl('https://anjoman.ai/api/explorer/integrations', { signal: AbortSignal.timeout(8000) });
-  if (!res.ok) return null;
-  const body = await res.json();
-  const list = Array.isArray(body) ? body : (body.miners ?? body.data ?? []);
-  const miners = list.filter((m) => m.kind === 'miner').length;
-  return miners ? `There are ${miners} miners registered on Telegraph Protocol in the public explorer list right now.` : null;
+  if (!minerCount || Date.now() - minerCount.at > CONTEXT_CACHE_MS) {
+    // The list is several megabytes and can take ten seconds.
+    const res = await fetchImpl('https://anjoman.ai/api/explorer/integrations', { signal: AbortSignal.timeout(20_000) });
+    if (!res.ok) return null;
+    const body = await res.json();
+    const list = Array.isArray(body) ? body : (body.miners ?? body.data ?? []);
+    const active = list.filter((m) => m.kind === 'miner' && m.activation_status === 'active').length;
+    if (!active) return null;
+    minerCount = { active, at: Date.now() };
+  }
+  return `There are ${minerCount.active} active miner registrations on Telegraph Protocol in the public explorer list right now.`;
 }
 
 async function fetchTelegraphContext() {
