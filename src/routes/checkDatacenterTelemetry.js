@@ -29,6 +29,27 @@ export function readValues(params, text) {
   };
 }
 
+/** "R31 27.5 C, R52 20.5 C" listed as inlets, hottest first. */
+export function namedInlets(text) {
+  const t = String(text ?? '');
+  const from = t.search(/inlet/i);
+  if (from < 0) return [];
+  // The list ends where another kind of sensor starts.
+  const list = t.slice(from).split(/\b(?:CPU|GPU|outlet|exhaust|return|hot[- ]aisle|supply|ambient|coolant)/i)[0];
+  return [...list.matchAll(/\b([A-Z]{1,4}-?\d{1,3})\s*[:=]?\s+(-?\d{1,3}(?:\.\d+)?)\s*°?\s*C\b/g)]
+    .map((m) => ({ name: m[1], c: Number(m[2]) })).sort((a, b) => b.c - a.c);
+}
+
+/** The thresholds the question states for its own generator policy. */
+export function generatorPolicy(text) {
+  const t = String(text ?? '');
+  return {
+    minFuel: Number(t.match(/fuel\s+(?:of\s+)?(?:at least|>=|minimum(?: of)?)\s*([\d.]+)\s*%/i)?.[1] ?? 50),
+    maxDays: Number(t.match(/test\s+(?:passed\s+)?(?:with)?in\s+(?:the\s+(?:last|past)\s+)?(\d+)\s*days/i)?.[1] ?? 30),
+    days: Number(t.match(/test\s+(?:was\s+)?(\d+)\s*days?\s+ago/i)?.[1] ?? NaN),
+  };
+}
+
 export function pueRating(pue) {
   if (pue < 1.2) return 'excellent';
   if (pue < 1.5) return 'good';
@@ -38,7 +59,11 @@ export function pueRating(pue) {
 
 async function handle(req, res) {
   const params = paramsOf(req);
-  const v = readValues(params, freeTextParam(params));
+  const asked = String(freeTextParam(params) ?? '');
+  // Megawatts are read as their kilowatts.
+  const v = readValues(params, asked.replace(/([\d.]+)\s*MW\b/g, (m, n) => `${Number(n) * 1000} kW`));
+  const policy = generatorPolicy(asked);
+  if (v.testDays == null && Number.isFinite(policy.days)) v.testDays = policy.days;
   const findings = [];
   const out = {};
   if (v.total != null && v.it != null) {
@@ -48,16 +73,23 @@ async function handle(req, res) {
     out.pue_rating = pueRating(pue);
     findings.push(`PUE ${pue.toFixed(2)} (${out.pue_rating}) from ${v.total} kW facility and ${v.it} kW IT load`);
   }
-  if (v.inlet != null) {
+  const inlets = namedInlets(asked);
+  if (inlets.length > 1) {
+    const [top] = inlets;
+    out.hottest_inlet = top.name;
+    out.inlet_c = top.c;
+    out.inlet_within_ashrae = top.c >= 18 && top.c <= 27;
+    findings.unshift(`hottest inlet ${top.name} at ${top.c} C, ${top.c > 27 ? 'above' : top.c < 18 ? 'below' : 'within'} the ASHRAE recommended 18 to 27 C`);
+  } else if (v.inlet != null) {
     out.inlet_c = v.inlet;
     out.inlet_within_ashrae = v.inlet >= 18 && v.inlet <= 27;
     findings.push(`inlet ${v.inlet} C is ${out.inlet_within_ashrae ? 'within' : 'outside'} the ASHRAE recommended 18 to 27 C`);
   }
   if (v.fuelPct != null || v.testDays != null) {
-    const fuelOk = v.fuelPct == null ? null : v.fuelPct >= 50;
-    const testOk = v.testDays == null ? null : v.testDays <= 30;
+    const fuelOk = v.fuelPct == null ? null : v.fuelPct >= policy.minFuel;
+    const testOk = v.testDays == null ? null : v.testDays <= policy.maxDays;
     out.generator_ready = [fuelOk, testOk].every((x) => x !== false);
-    findings.push(`generator ${out.generator_ready ? 'ready' : 'NOT ready'}${v.fuelPct != null ? `, fuel ${v.fuelPct}%` : ''}${v.testDays != null ? `, last test ${v.testDays} days ago` : ''}`);
+    findings.push(`generator ${out.generator_ready ? 'ready' : 'NOT ready'}${v.fuelPct != null ? `, fuel ${v.fuelPct}%` : ''}${v.testDays != null ? `, last test ${v.testDays} days ago` : ''} (policy: fuel at least ${policy.minFuel}%, test within ${policy.maxDays} days)`);
   }
   // A real question about a named facility ("the Zurich Empa data hall")
   // with no readings is answerable: its live telemetry is private. Found

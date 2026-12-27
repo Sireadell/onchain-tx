@@ -7,6 +7,8 @@ import { Router } from 'express';
 import { extractIp, extractHostname, firstUsableValue } from '../lib/entityExtract.js';
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 
+import { parseSuppliedScan, auditSuppliedScan } from '../lib/suppliedScan.js';
+
 const router = Router();
 
 const OTX_BASE = 'https://otx.alienvault.com/api/v1/indicators';
@@ -106,6 +108,16 @@ export function specialAddress(ip, text = '') {
 }
 
 function getThreatSummary(value, valueType, abuseData, otxData) {
+  // OTX marks public resolvers and the like "whitelist". Pulses that mention
+  // them are not evidence of malice (9.9.9.9 was reported as a threat).
+  const whitelisted = otxData?.validation?.some((v) => v.source === 'whitelist');
+  if (whitelisted && !(abuseData?.data?.abuseConfidenceScore > 25)) {
+    return {
+      summary: `${value} is BENIGN: it is on the AlienVault OTX whitelist of known legitimate infrastructure, so the threat pulses that mention it are not evidence that it is malicious.`,
+      threatScore: 0,
+      isMalicious: false,
+    };
+  }
   const parts = [];
   let threatScore = 0;
   let isMalicious = false;
@@ -184,6 +196,12 @@ async function handleThreatIpReputation(req, res) {
       'I cannot check threat reputation because no IP or domain was supplied. Pass an IP address or domain name as the ip or domain parameter.',
     );
   }
+
+  // A pasted port scan with no public address to score is audited as given.
+  const entries = parseSuppliedScan(String(rawInput));
+  const host = extractIp(String(rawInput));
+  const publicTarget = host ? !specialAddress(host, String(rawInput)) : Boolean(extractHostname(String(rawInput)));
+  if (entries && !publicTarget) return res.json(await auditSuppliedScan(String(rawInput), entries));
 
   const text = String(rawInput).trim().slice(0, MAX_INPUT_CHARS);
 

@@ -20,7 +20,7 @@ import { findSecCompany, companyProfile } from '../lib/financialData.js';
 const router = Router();
 
 const QUOTED_RE = /['"‘’“”]([^'"‘’“”]{2,120})['"‘’“”]/;
-const FOR_RE = /\b(?:for|of|on|about|[Ii]s|[Dd]oes|[Dd]id)\s+((?:[A-Z0-9][\w&.,'-]*\s?){1,8}?)(?=\s+(?:in|as|registered|incorporated|located|based|a|an|the|still|currently|active)\b|[?.,]|$)/;
+const FOR_RE = /\b(?:for|of|on|about|[Ii]s|[Dd]oes|[Dd]id)\s+((?:[A-Z0-9][\w&.,'-]*\s?){1,8}?)(?=\s+(?:in|as|registered|incorporated|located|based|a|an|the|still|currently|active)\b|\s*\(|[?.,]|$)/;
 
 // Pulls the company name out of a whole question. A quoted name wins,
 // then a capitalised run after "for"/"of"/"about".
@@ -39,10 +39,38 @@ export function companyFromText(text) {
   if (q) return q[1].trim();
   for (const re of NAME_PATTERNS) {
     const m = t.match(re);
-    if (m && /[A-Z]/.test(m[1]) && m[1].split(/\s+/).length <= 10) return m[1].trim().replace(/[,.]$/, '');
+    if (m && /[A-Z]/.test(m[1]) && m[1].split(/\s+/).length <= 10 && !NOT_A_COMPANY.test(m[1].trim())) return m[1].trim().replace(/[,.]$/, '');
   }
-  const f = t.match(FOR_RE);
-  return f ? f[1].trim().replace(/[,.]$/, '') : null;
+  // "Legal Entity Identifier (LEI)" is the thing asked for, not a company.
+  for (const f of t.matchAll(new RegExp(FOR_RE.source, 'g'))) {
+    const name = f[1].trim().replace(/[,.]$/, '');
+    if (!NOT_A_COMPANY.test(name)) return name;
+  }
+  return null;
+}
+
+const NOT_A_COMPANY = /^(?:the\s+)?(?:(?:official\s+)?(?:gleif|lei|legal entity identifier|identifier|registry|register|registration|company|number|record|companies house)\s*)+$/i;
+
+/** A UK company number the question asks about, or null. */
+export function ukCompanyNumber(text) {
+  const t = String(text ?? '');
+  if (!/\bGB\b|\bUK\b|\bUnited Kingdom\b|Companies House/.test(t)) return null;
+  return t.match(/\b(?:company (?:number|no\.?)|registry (?:identifier|number)|registration number|companies house number)\s*[:#]?\s*((?:SC|NI|OC|SO|NC)\d{6}|\d{8})\b/i)?.[1].toUpperCase() ?? null;
+}
+
+const CH_PAGE = 'https://find-and-update.company-information.service.gov.uk/company/';
+const unescapeHtml = (s) => s.replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"').trim();
+
+/** The public Companies House record for a number, or null when it cannot be read. */
+export async function companiesHouseRecord(number) {
+  const res = await fetch(`${CH_PAGE}${number}`, { signal: AbortSignal.timeout(7_000), headers: { 'User-Agent': 'Mozilla/5.0 (compatible; TxLensBot/1.0)' } });
+  if (!res.ok) return null;
+  const html = await res.text();
+  const pick = (re) => { const m = html.match(re); return m ? unescapeHtml(m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')) : null; };
+  const name = pick(/<(?:h1|p)[^>]*class="heading-xlarge"[^>]*>([\s\S]*?)<\/(?:h1|p)>/) ?? pick(/<title[^>]*>\s*([\s\S]*?)\s+overview\s+-/);
+  const status = pick(/id="company-status">([\s\S]*?)<\/dd>/);
+  if (!name || !status) return null;
+  return { name, status, type: pick(/id="company-type-value">([\s\S]*?)<\/span>/), created: pick(/id="company-creation-date">([\s\S]*?)<\/dd>/) };
 }
 
 const JURISDICTION_RE = /\bin\s+([A-Z][A-Za-z .]+?)(?:,\s*([A-Z][A-Za-z .]+?))?(?=[?.]|\s+as\b|$)/;
@@ -96,7 +124,10 @@ function nameTokens(s) {
 export function sameCompany(recordName, askedName) {
   const want = nameTokens(askedName);
   if (!want.length) return true;
-  const have = new Set(nameTokens(recordName));
+  const tokens = nameTokens(recordName);
+  // A one-word name must lead the record: "Stripe" is not "Accent Stripe".
+  if (want.length === 1 && tokens[0] !== want[0]) return false;
+  const have = new Set(tokens);
   const hit = want.filter((w) => have.has(w)).length;
   return hit / want.length >= 0.6;
 }
@@ -243,12 +274,29 @@ async function handleCorporateRegistry(req, res) {
     if (rec) return res.json(leiAnswer(rec, `${direct ?? ''} ${text}`));
   }
 
+  const number = ukCompanyNumber(`${direct ?? ''} ${text}`);
+  if (number) {
+    const rec = await companiesHouseRecord(number).catch(() => null);
+    if (rec) {
+      const active = /^active\b/i.test(rec.status);
+      const summary = `${rec.name} is company number ${number} on the UK Companies House register and is ${active ? 'active' : `not active: status ${rec.status}`}.`
+        + `${rec.type ? ` Company type: ${rec.type}.` : ''}${rec.created ? ` Incorporated on ${rec.created}.` : ''}`;
+      return res.json({
+        status: 'ok', summary, confidence: 0.95, found: true, legal_name: rec.name, registered_as: number,
+        entity_status: rec.status.toUpperCase(), status_active: active ? 1 : 0, active, jurisdiction: 'GB',
+        source: `${CH_PAGE}${number}`, checked_at: new Date().toISOString(),
+      });
+    }
+  }
+
   if (!name) {
     return respondUnusableInput(res, 'I cannot look up a company because no company name was supplied. Pass the legal name as the name parameter.');
   }
 
   const legalName = BRAND_LEGAL_NAMES[name.toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim()] ?? name;
-  const code = jurisdictionCode(jurisdiction);
+  // "Stripe, Inc. (US)" states the country in brackets.
+  const bracketed = `${direct ?? ''} ${text}`.match(/\((US|GB|UK|DE|SE|FR|AU|NL|CH|JP)\)/)?.[1];
+  const code = jurisdictionCode(jurisdiction) ?? (bracketed === 'UK' ? 'GB' : bracketed ?? null);
 
   let found;
   try {
@@ -308,10 +356,11 @@ async function handleCorporateRegistry(req, res) {
   const active = r.entity_status === 'ACTIVE';
   const address = r.legal_address ?? r.headquarters_address;
   const hq = r.headquarters_address && r.headquarters_address !== r.legal_address ? ` Its headquarters address is ${r.headquarters_address}.` : '';
-  const elsewhere = code && !String(r.jurisdiction ?? '').startsWith(code) ? ` No matching record is registered in ${jurisdiction}; this is the closest match.` : '';
+  const elsewhere = Boolean(code) && !String(r.jurisdiction ?? '').startsWith(code);
   const others = found.matches.length > 1 ? ` ${found.matches.length - 1} other record(s) matched the name.` : '';
-  const summary = `${r.legal_name} is ${active ? 'an active' : `an ${String(r.entity_status ?? 'unknown').toLowerCase()}`} company in the GLEIF register (LEI ${r.lei}), registered in ${r.jurisdiction ?? 'an unstated jurisdiction'}${r.creation_date ? ` and created on ${r.creation_date.slice(0, 10)}` : ''}. `
-    + `Its registered legal address is ${address ?? 'not published'}.${r.registered_as ? ` Its registration number in the local business register is ${r.registered_as}.` : ''}${hq} LEI registration status is ${r.registration_status ?? 'unknown'}, last updated ${String(r.last_update_date ?? '').slice(0, 10) || 'on an unknown date'}.${elsewhere}${others} ${DIRECTORS_NOTE}`;
+  const notThere = elsewhere ? `No company named "${name}" registered in ${jurisdiction ?? code} was found in the GLEIF register. A different record with a similar name: ` : '';
+  const summary = `${notThere}${r.legal_name} is ${active ? 'an active' : `an ${String(r.entity_status ?? 'unknown').toLowerCase()}`} company in the GLEIF register (LEI ${r.lei}), registered in ${r.jurisdiction ?? 'an unstated jurisdiction'}${r.creation_date ? ` and created on ${r.creation_date.slice(0, 10)}` : ''}. `
+    + `Its registered legal address is ${address ?? 'not published'}.${r.registered_as ? ` Its registration number in the local business register is ${r.registered_as}.` : ''}${hq} LEI registration status is ${r.registration_status ?? 'unknown'}, last updated ${String(r.last_update_date ?? '').slice(0, 10) || 'on an unknown date'}.${others} ${DIRECTORS_NOTE}`;
 
   res.json({
     status: 'ok',
@@ -319,7 +368,7 @@ async function handleCorporateRegistry(req, res) {
     confidence: normalize(r.legal_name) === normalize(legalName) ? 0.9 : 0.7,
     canonical: ['corporate-registry', r.lei].join(':'),
     name,
-    found: true,
+    found: !elsewhere,
     status_active: active ? 1 : 0,
     legal_name: r.legal_name,
     lei: r.lei,
