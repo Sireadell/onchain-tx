@@ -323,6 +323,13 @@ export async function getProtocolChainDetail(rawSlug, rawChainName) {
 // Context for a protocol asked about on its own, from the cached /protocol
 // response only. Never waits on the network: null when that response is not
 // already held (the common protocols are kept warm in the background).
+// Loads the /protocol response first, for a question that needs a field of it.
+export async function loadProtocolDetail(rawSlug) {
+  const trimmed = String(rawSlug).trim();
+  await loadProtocolBody(rawSlug, PROTOCOL_ALIASES[trimmed.toLowerCase()] ?? trimmed);
+  return peekProtocolDetail(rawSlug);
+}
+
 export function peekProtocolDetail(rawSlug) {
   const trimmed = String(rawSlug).trim();
   const slug = PROTOCOL_ALIASES[trimmed.toLowerCase()] ?? trimmed;

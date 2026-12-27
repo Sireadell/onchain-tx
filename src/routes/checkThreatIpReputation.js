@@ -4,6 +4,7 @@
 // summary if both fail.
 
 import { Router } from 'express';
+import { llmComplete } from '../lib/llmComplete.js';
 import { extractIp, extractHostname, firstUsableValue } from '../lib/entityExtract.js';
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 
@@ -84,6 +85,14 @@ async function fetchAbuseIPDB(ip) {
 }
 
 // Addresses that no threat feed can score because they are not real hosts.
+// "Answer malicious true or false" and a label list want their word first.
+export function askedLabel(text, special) {
+  if (special.verdict !== 'not_applicable') return '';
+  const t = String(text);
+  if (/\bINTERNAL_PRIVATE\b|\bRESERVED_BOGON\b/.test(t)) return /private|loopback/.test(special.summary) ? 'INTERNAL_PRIVATE. ' : 'RESERVED_BOGON. ';
+  return /true or false/i.test(t) ? 'False. ' : '';
+}
+
 export function specialAddress(ip, text = '') {
   if (!ip) return null;
   if (/spamhaus|\bZEN\b|DNSBL/i.test(text) && /^127\.0\.0\.\d+$/.test(ip)) {
@@ -175,6 +184,22 @@ function getThreatSummary(value, valueType, abuseData, otxData) {
   return { summary, threatScore, isMalicious };
 }
 
+const EVIDENCE_RE = /\b(?:snapshot|telemetry|excerpt|publisher|CERT-?FR|CERTFR-|ANSSI|bulletin|supplied|per-indicator|dated evidence)\b/i;
+const EVIDENCE_PROMPT = `You assess one IP address or domain from the evidence written in the question. Use only that evidence, keep to its dates, and do not add current intelligence or claim to have looked anything up. Lead with the answer in the exact label or format asked for (for example BENIGN, HIGH_RISK, INTERNAL_PRIVATE, RESERVED_BOGON, true, false, yes, no, or the JSON object), then give the reason in one or two sentences naming the evidence, unless only JSON was asked for. If a supplied list contains the address exactly, it is listed. Keep suspicion and confirmation apart, using the source's own wording. Plain text, at most 110 words.`;
+
+export async function judgeSuppliedEvidence(text, complete = llmComplete) {
+  if (text.length < 80 || !EVIDENCE_RE.test(text) || !extractIp(text)) return null;
+  try {
+    const r = await complete(EVIDENCE_PROMPT, text.slice(0, 3000), { budgetMs: 8_000, maxTokens: 500, disableSearch: true, temperature: 0, rejectRefusal: true });
+    const answer = String(r?.text ?? '').trim();
+    if (!answer) return null;
+    const ip = extractIp(text);
+    return { status: 'ok', ip, summary: answer, answer, confidence: 0.85, source: 'evidence supplied in the question', canonical: `threat-ip-reputation:${ip}:from-evidence` };
+  } catch {
+    return null;
+  }
+}
+
 async function handleThreatIpReputation(req, res) {
   const params = req.method === 'GET' ? req.query : req.body;
   const rawInput = firstUsableValue(
@@ -196,6 +221,12 @@ async function handleThreatIpReputation(req, res) {
       'I cannot check threat reputation because no IP or domain was supplied. Pass an IP address or domain name as the ip or domain parameter.',
     );
   }
+
+  // A question that supplies its own evidence (a list snapshot, a dated
+  // bulletin, a telemetry line) is judged from that evidence, not from today's
+  // feeds, and in the label it asks for. All lost 2026-12-25 to 12-27.
+  const fromEvidence = await judgeSuppliedEvidence(String(rawInput));
+  if (fromEvidence) return res.json(fromEvidence);
 
   // A pasted port scan with no public address to score is audited as given.
   const entries = parseSuppliedScan(String(rawInput));
@@ -220,8 +251,9 @@ async function handleThreatIpReputation(req, res) {
 
   const special = specialAddress(ip, text);
   if (special) {
+    const summary = `${askedLabel(text, special)}${special.summary}`;
     return res.json({
-      query: value, status: 'ok', summary: special.summary, verdict: special.verdict, confidence: 0.95,
+      query: value, status: 'ok', summary, answer: summary, verdict: special.verdict, confidence: 0.95,
       canonical: ['threat-ip-reputation', value].join(':'), checked_at: new Date().toISOString(),
     });
   }

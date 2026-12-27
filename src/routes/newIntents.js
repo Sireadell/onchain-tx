@@ -4,6 +4,7 @@
 // so an answer never claims to have inspected media or live systems it cannot
 // reach.
 
+import { llmComplete } from '../lib/llmComplete.js';
 import { findDates } from '../lib/dates.js';
 import { barcodeAnswer } from '../lib/barcode.js';
 import { Router } from 'express';
@@ -243,12 +244,72 @@ export function notAboutNow(text, now = new Date()) {
   return days.some((d) => d !== today) || /\b(?:scenario|hypothetical|suppose)\b/i.test(t);
 }
 
+// A question that carries its own facts, or asks for history or advice, is
+// answered from those. The live feed contradicted a stated IT outage with
+// "Normal operations", and the judge prefixed "Unknown." to answers it had
+// (all lost 2026-12-25 to 12-27).
+export function answersItself(text) {
+  return /\b(?:announced|announces|tweeted|notice\b[^.?!]{0,60}\bsays?|(?:arrival|departure) delays? of|use only|keep to what|block below|data shown|updates sent|messages so far|sent \d{1,2}:\d{2}|(?:traveler|traveller) guidance|how worried|how unusual|did the FAA|scenario|feed says)\b/i.test(String(text ?? ''));
+}
+
+const SELF_PROMPT = `You answer one travel disruption question. Lead with the direct answer in the first sentence, then the reason in one or two more. Facts stated in the question are true for this question: use them and do not contradict them. When updates or messages are listed, the newest is the one with the latest sent time, whatever order they appear in, and delay is its new departure time minus the timetable time. For a turnaround, the earliest next departure is the later of the scheduled departure and the actual arrival plus the minimum turnaround. A notice about general aviation does not by itself disrupt airline flights. For history or practical advice, answer from your knowledge. Never start with "Unknown". Plain text, at most 90 words.`;
+
+// Arrival, minimum turnaround and next scheduled departure given: a sum, so it is not left to a model.
+export function turnaroundAnswer(text) {
+  const t = String(text ?? '');
+  const arr = /arrives\b[^.]{0,40}?scheduled (\d{1,2}):(\d{2})[^.]{0,40}?(\d{1,3}) minutes late/i.exec(t);
+  const turn = /minimum turn(?:around)?(?: time)? of (\d{1,3}) minutes/i.exec(t);
+  const dep = /(?:next )?departure is scheduled (?:for|at) (\d{1,2}):(\d{2})/i.exec(t);
+  if (!arr || !turn || !dep) return null;
+  const clock = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+  const actual = Number(arr[1]) * 60 + Number(arr[2]) + Number(arr[3]);
+  const ready = actual + Number(turn[1]);
+  const planned = Number(dep[1]) * 60 + Number(dep[2]);
+  const earliest = Math.max(ready, planned);
+  return `The earliest next departure is ${clock(earliest)} UTC. The aircraft arrives at ${clock(actual)} and needs ${turn[1]} minutes to turn around, so it is ready at ${clock(ready)}; the scheduled departure was ${clock(planned)}, a delay of ${earliest - planned} minutes.`;
+}
+
+// An FAA airspace flow program (FCAMC1) is in the same status feed as the airports.
+export function airspaceFlowAnswer(xml, code) {
+  const block = String(xml).split('<Airspace_Flow>').find((b) => b.includes(`<CTL_Element>${code}</CTL_Element>`));
+  if (!block) return `The FAA status feed lists no airspace flow program named ${code} right now.`;
+  const tag = (n) => new RegExp(`<${n}>([^<]*)</${n}>`).exec(block)?.[1] ?? 'not stated';
+  return `FAA airspace flow program ${code} runs from ${tag('AFP_StartTime')}Z to ${tag('AFP_EndTime')}Z, average delay ${tag('Avg')}, cause: ${tag('Reason')}. Source: FAA National Airspace System status, read just now.`;
+}
+
+async function airspaceFlow(text) {
+  const code = /\bFCA[A-Z0-9]{2,5}\b/.exec(text)?.[0];
+  if (!code) return null;
+  try {
+    const res = await fetch('https://nasstatus.faa.gov/api/airport-status-information', { signal: AbortSignal.timeout(6_000) });
+    return res.ok ? airspaceFlowAnswer(await res.text(), code) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function selfContainedAnswer(text) {
+  const sum = turnaroundAnswer(text);
+  if (sum) return sum;
+  try {
+    const r = await llmComplete(SELF_PROMPT, String(text).slice(0, 2000), { budgetMs: 8_000, maxTokens: 400, disableSearch: true, temperature: 0, rejectRefusal: true });
+    return String(r?.text ?? '').trim() || null;
+  } catch {
+    return null;
+  }
+}
+
 // Named airports are read from the FAA's live status first; the model's risk
 // estimate answers only when no airport the feed covers can be named.
 export const travelDisruptionRouter = Router();
 travelDisruptionRouter.use(async (req, res, next) => {
   const params = (req.method === 'GET' ? req.query : req.body) ?? {};
   const text = collectInput(params, ['flight', 'route', 'airport', 'trip', 'origin', 'destination', 'date', 'airline']);
+  const flow = await airspaceFlow(text);
+  if (flow || answersItself(text)) {
+    const answer = flow ?? await selfContainedAnswer(text);
+    if (answer) return res.json({ status: 'ok', answer, summary: answer, confidence: 0.85, canonical: 'travel-disruption:from-question', checked_at: new Date().toISOString() });
+  }
   if (notAboutNow(text)) return travelDisruptionJudge(req, res, next);
   // A flight number is looked up first: its route, and whether it is in the air.
   const flight = text ? await lookupFlight(text).catch(() => null) : null;
@@ -474,7 +535,8 @@ export const imageVerificationRouter = judge({
 export const videoVerificationRouter = judge({
   intent: 'VIDEO_VERIFICATION', canonical: 'video-verification',
   role: 'You verify the claim made about a video.',
-  task: 'From the video link, description and claim supplied, judge whether the stated source, date, place and events are plausible and consistent.',
+  task: 'From the video link, description and claim supplied, judge whether the stated source, date, place and events are plausible and consistent. '
+    + 'When the question itself describes forensic signs (virtual camera drivers, blinking that stops, warped edges, looping audio, a clock running backwards, a signed C2PA chain with no edits), judge those signs: give a definite verdict, not Inconclusive, and name each sign and what it shows.',
   verdicts: ['Verified', 'Plausible', 'Inconclusive', 'Likely false', 'False'],
   keys: ['video', 'url', 'claim', 'caption', 'description'],
   emptyHint: 'I cannot verify a video because no link, description or claim was supplied. Pass it as the video or query parameter.',

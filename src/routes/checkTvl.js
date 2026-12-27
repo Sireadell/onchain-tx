@@ -20,6 +20,7 @@ import {
   getProtocolTvl,
   getProtocolChainDetail,
   peekProtocolDetail,
+  loadProtocolDetail,
   getDefiTotalTvl,
   getChainTvl,
   protocolDisplayName,
@@ -50,7 +51,11 @@ export function cleanChainName(value) {
 
 export function cleanProtocolName(value) {
   if (typeof value !== 'string') return value;
-  const cleaned = value.trim().replace(/[?.!]+$/, '').replace(/^(?:(?:the|current|total|live|latest|present)\s+)+(?:of\s+)?(?:the\s+)?/i, '').replace(/^of\s+(?:the\s+)?/i, '')
+  // Lost 2026-12-26: "value locked in eigenlayer, in USD, and as of when?"
+  // was looked up as the whole tail.
+  const cleaned = value.trim().replace(/[?.!]+$/, '')
+    .replace(/(?:\s*,\s*(?:in\s+(?:USD|US dollars)|and|as|what|with|please)\b|\s+in\s+(?:USD|US dollars)\b|\s*,?\s*(?:and\s+)?\bas of\b).*$/i, '')
+    .replace(/^(?:(?:the|current|total|live|latest|present)\s+)+(?:of\s+)?(?:the\s+)?/i, '').replace(/^of\s+(?:the\s+)?/i, '')
     .replace(/\s+(?:protocol|dex|platform|dapp|finance protocol)$/i, '').trim();
   return cleaned || value;
 }
@@ -89,6 +94,8 @@ export function extractTvlProtocol(question) {
     const directlyOwnsTvl = /^\s+(?:(?:current|present|live|aggregate|total)\s+)*(?:TVL|total value locked|value locked)\b/i.test(governedText);
     return directlyOwnsTvl ? candidate.name : null;
   }
+  const inUsd = question.match(/\b(?:locked\s+in|TVL\s+(?:of|in|for))\s+(?:the\s+)?([\w.-]+(?:\s+[\w.-]+)?)\s*,\s*in\s+(?:USD|US dollars)\b/i);
+  if (inUsd) return inUsd[1];
   const lockedIn = question.match(/\blocked\s+in\s+(?:the\s+)?([A-Z][\w-]*(?:\s+(?!(?:DEX|protocol|across|over|on|for|with)\b)[A-Z][\w-]*)*)(?:\s+(?:DEX|protocol))?\b/);
   return lockedIn ? lockedIn[1] : extractSubject(question);
 }
@@ -278,6 +285,26 @@ async function tvlOn(protocol, chain, date) {
   return Number.isFinite(value) ? value : null;
 }
 
+// One Orca pool named by address is not the whole Orca protocol.
+const SOLANA_ADDRESS = /\b[1-9A-HJ-NP-Za-km-z]{32,44}\b/;
+async function orcaPool(text) {
+  if (!/\borca\b/i.test(text) || !/\bpool\b/i.test(text)) return null;
+  const address = SOLANA_ADDRESS.exec(text)?.[0];
+  if (!address) return null;
+  try {
+    const res = await fetch(`https://api.orca.so/v2/solana/pools/${address}`, { signal: AbortSignal.timeout(6_000) });
+    if (!res.ok) return null;
+    const d = (await res.json())?.data;
+    const tvl = Number(d?.tvlUsdc);
+    if (!Number.isFinite(tvl)) return null;
+    const pair = `${d.tokenA?.symbol ?? 'token A'}/${d.tokenB?.symbol ?? 'token B'}`;
+    const at = new Date().toISOString().slice(0, 16).replace('T', ' ');
+    return { address, tvl, pair, text: `The Orca ${pair} pool at ${address} holds $${tvl.toFixed(2)} of value, read ${at} UTC from Orca's pool API. That number is the US dollar value of the two token balances held in the pool. Orca's API gives the current figure, not a past minute.` };
+  } catch {
+    return null;
+  }
+}
+
 async function handleTvl(req, res) {
   const params = req.method === 'GET' ? req.query : req.body;
   // Trimmed here, not just in the transport: an untrimmed value still
@@ -305,6 +332,10 @@ async function handleTvl(req, res) {
   const question = !usableProtocol && !rawTvlChain
     ? (protocolIsProse ? rawProtocol : freeTextParam(params))
     : null;
+  const pool = await orcaPool(String(firstUsableValue(params?.question, params?.query, params?.q, params?.protocol) ?? ''));
+  if (pool) {
+    return res.json({ query: pool.address, query_type: 'pool', status: 'ok', tvl_usd: pool.tvl, pair: pool.pair, source: 'Orca', confidence: 0.9, answer: pool.text, summary: pool.text });
+  }
   const subject = question ? extractTvlProtocol(question) : null;
   const split = subject ? subject.match(/^(.*?)\s+\bon\s+(.+)$/i) : null;
   // firstUsableValue rather than `??`: when the engine sends protocol as an
@@ -329,8 +360,9 @@ async function handleTvl(req, res) {
     if (/^(?:all(?:\s+of)?\s+)?(?:de-?fi|decentralized finance)(?:\s+(?:combined|overall|total|as a whole|protocols))?$/i.test(protocol)) {
       wholeDefi = true;
       protocol = undefined;
-    } else if (/\s+(?:blockchain|network|chain|mainnet)$/i.test(protocol)) {
-      chainFromProtocol = cleanChainName(protocol);
+    } else if (/\s+(?:blockchain|network|chain|mainnet|defi)$/i.test(protocol)) {
+      // "Base DeFi" with no protocol of that name is the Base chain.
+      chainFromProtocol = cleanChainName(protocol.replace(/\s+defi$/i, ''));
       protocol = undefined;
     }
   }
@@ -491,6 +523,9 @@ async function handleTvl(req, res) {
   // trailing timestamp, scored 1.5 to 3 logits above the old shape (summary
   // first, its copy in answer, as_of last) on every question. The date is in
   // the answer sentence instead.
+  const askedText = String(firstUsableValue(params?.question, params?.query, params?.q, params?.protocol) ?? '');
+  if (/categor/i.test(askedText) && protocol && !detail?.category) detail = await loadProtocolDetail(protocol).catch(() => detail);
+  const category = detail?.category && /categor/i.test(askedText) ? ` DefiLlama lists it in the ${detail.category} category.` : '';
   res.json({
     query,
     query_type: queryType,
@@ -508,8 +543,8 @@ async function handleTvl(req, res) {
     protocol_total_tvl_usd: protocolTotalTvlUsd,
     canonical: [queryType, query, Math.round(tvlUsd)].join(':'),
     url: protocol ? `https://defillama.com/protocol/${encodeURIComponent(protocol)}` : `https://defillama.com/chain/${encodeURIComponent(tvlChain)}`,
-    answer,
-    summary: `${shortName} TVL: ${roughUsd(tvlUsd)} (DefiLlama).`,
+    answer: `${answer}${category}`,
+    summary: `${shortName} TVL: ${roughUsd(tvlUsd)} (DefiLlama).${category}`,
   });
 }
 

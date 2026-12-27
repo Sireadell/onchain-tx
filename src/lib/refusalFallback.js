@@ -164,6 +164,8 @@ function modelBody(original, result) {
     verdict: undefined,
     summary,
     answer: summary,
+    // The replaced reply's own reason ("Unverified...") must not stay beside a new answer.
+    reason: original?.reason === undefined ? undefined : summary,
     confidence: 0.7,
     provider: result.provider ?? 'perplexity',
     answered_by_fallback: true,
@@ -188,6 +190,7 @@ function rescuedBody(original, result) {
     // Set here rather than left to answerFieldMiddleware, so the graded
     // field is right regardless of where this middleware sits in the chain.
     answer: summary,
+    reason: original?.reason === undefined ? undefined : summary,
     // Same figure /web-search reports, because this is the same answer from
     // the same provider: as reliable as the pages behind it, and no more.
     confidence: 0.9,
