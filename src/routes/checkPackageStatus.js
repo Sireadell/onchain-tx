@@ -10,6 +10,7 @@ import { Router } from 'express';
 import { searchWeb, hasWebSearchProvider, WebSearchError } from '../lib/webSearch.js';
 import { respondUnusableInput, quoteParam } from '../lib/unusableInput.js';
 import { firstUsableValue } from '../lib/entityExtract.js';
+import { answerSoftwarePackage } from '../lib/packageLookup.js';
 
 const router = Router();
 
@@ -63,6 +64,25 @@ async function handlePackageStatus(req, res) {
   }
 
   const text = String(rawInput).trim().slice(0, MAX_INPUT_CHARS);
+  // "Package" also means a software package: "current npm release of webpack"
+  // is answered from the public registry, never treated as a parcel.
+  const software = await answerSoftwarePackage(text);
+  if (software) {
+    return res.json({
+      query: text,
+      status: 'ok',
+      summary: software.answer,
+      confidence: software.version ? 0.95 : 0.2,
+      canonical: ['package-status', software.registry, software.name].join(':'),
+      package: software.name,
+      registry: software.registry,
+      version: software.version,
+      found: Boolean(software.version),
+      source: software.source,
+      checked_at: software.checkedAt,
+    });
+  }
+
   const trackingNumber = extractTrackingNumber(text);
   if (!trackingNumber) {
     return respondUnusableInput(
