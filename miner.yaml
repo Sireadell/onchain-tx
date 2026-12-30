@@ -36,7 +36,7 @@ description: >
   from authoritative sources. Covering 123 intents across blockchain, finance,
   weather, content, security, and general intelligence domains—each answer
   includes source attribution and fetch timestamps for transparency.
-base_url: https://telegraph-onchain-tx-lookup-miner.onrender.com
+base_url: https://txlens-p6u4.onrender.com
 
 auth:
   type: none
