@@ -14,7 +14,7 @@ jobs:
     steps:
       - name: Read the key report
         run: |
-          report=$(curl -sf --retry 3 --retry-all-errors --max-time 90 https://telegraph-onchain-tx-lookup-miner.onrender.com/health/keys) \
+          report=$(curl -sf --retry 3 --retry-all-errors --max-time 90 https://txlens-eight.vercel.app/health/keys) \
             || { echo "::error::Could not reach the service, so the keys were not checked."; exit 1; }
           echo "$report" | jq -r '.warnings[] | "::error::" + .'
           test "$(echo "$report" | jq -r .status)" = "ok"
