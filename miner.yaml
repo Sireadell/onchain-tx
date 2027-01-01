@@ -6,7 +6,7 @@ protocol: generic
 name: TxLens
 description: TxLens answers on-chain, market, weather, research, security and content questions from live, named
   sources. It covers 136 request types, and each answer names its source and the time it was checked.
-base_url: https://txlens-p6u4.onrender.com
+base_url: https://telegraph-onchain-tx-lookup-miner.onrender.com
 auth:
   type: none
 endpoints:

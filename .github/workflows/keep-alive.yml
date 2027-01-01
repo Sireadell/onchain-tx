@@ -16,4 +16,4 @@ jobs:
         run: |
           curl -sw "\nHTTP:%{http_code} TIME:%{time_total}s\n" \
             --max-time 30 \
-            "https://txlens-p6u4.onrender.com/health"
+            "https://telegraph-onchain-tx-lookup-miner.onrender.com/health"
